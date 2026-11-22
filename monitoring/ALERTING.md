@@ -296,8 +296,10 @@ State loss establishes a fresh baseline, so preserve the runtime-state directory
 Manual restarts outside the deployment hook count as unplanned; ordinary
 operator maintenance windows do not implicitly grant a planned-start credit.
 
-The controller calls `monitoring/maintenance.py`, which uses SSH to the owning
-responder and its existing private credential to POST `/api/maintenance`.
+The controller calls `monitoring/maintenance.py`, which uses SSH to the deployment
+target. The target posts `/api/maintenance` to the owning responder over its
+configured peer connection using its existing private peer credential. A Sky
+deploy therefore only needs controller SSH access to Sky.
 The authenticated endpoint creates expiring Alertmanager silences and persists
 matching AIOps maintenance state. Pushover and AIOps webhook notifications are
 silenced; matching email/queued incidents wait without model calls or recovery.

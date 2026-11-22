@@ -1,6 +1,8 @@
 import importlib.util
 import json
 from pathlib import Path
+import shlex
+import tempfile
 import unittest
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -27,7 +29,11 @@ class MaintenanceMappingTests(unittest.TestCase):
             run.return_value = SimpleNamespace(stdout='{}')
             maintenance.main()
             self.assertEqual(run.call_count,2)
-            self.assertIn('mini',run.call_args_list[0].args[0])
+            command = run.call_args_list[0].args[0]
+            self.assertEqual(command[-2], 'sky')
+            remote = shlex.split(command[-1])
+            self.assertEqual(remote[:3], ['python3', '-', '--peer-request'])
+            self.assertEqual(json.loads(remote[3])['services'], ['top-scores-web'])
             self.assertIn('sky',run.call_args_list[1].args[0])
             code=run.call_args_list[1].kwargs['input']
             self.assertIn('for port in [19209]:',code)
@@ -36,6 +42,22 @@ class MaintenanceMappingTests(unittest.TestCase):
             run.side_effect=RuntimeError('maintenance failed')
             with self.assertRaises(RuntimeError): maintenance.main()
             self.assertEqual(run.call_count,1)
+
+    def test_target_uses_its_configured_peer_and_private_token(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(maintenance, 'request') as post:
+            state = Path(tmp)
+            (state / 'secrets.env').write_text('AIOPS_PEER_TOKEN="test peer token"\n')
+            for target, owner in [('sky', 'mini'), ('mini', 'sky')]:
+                with self.subTest(target=target):
+                    peer = 'http://' + owner + '.test:19444'
+                    (state / 'config.json').write_text(json.dumps({'host': target, 'peers': {owner: peer}}))
+                    payload = {'host': target, 'services': ['example'], 'seconds': 180, 'reason': 'deploy'}
+                    self.assertEqual(maintenance.request_from_peer(state, payload), post.return_value)
+                    post.assert_called_once_with(peer, 'test peer token', payload)
+                    post.reset_mock()
+                    with self.assertRaisesRegex(ValueError, 'host does not match'):
+                        maintenance.request_from_peer(state, dict(payload, host=owner))
+                    post.assert_not_called()
 
     def test_unknown_units_cannot_broaden_to_host_wide_silence(self):
         with self.assertRaises(ValueError):
