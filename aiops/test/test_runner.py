@@ -46,11 +46,63 @@ class RunnerTests(unittest.TestCase):
         try:
             self.assertTrue(runner.probe(f'http://127.0.0.1:{server.server_port}/')['ok'])
             self.assertTrue(complete.is_set())
-            self.assertFalse(runner.probe(f'http://127.0.0.1:{server.server_port}/truncated')['ok'])
+            with patch.object(runner.http.client.HTTPConnection, 'getresponse',
+                              side_effect=TimeoutError('timed out')):
+                stalled = runner.probe(f'http://127.0.0.1:{server.server_port}/truncated')
+            self.assertEqual((stalled['failedPhase'], stalled['ipFamily'], stalled['error']),
+                             ('headers', 'IPv4', 'TimeoutError'))
+            self.assertIn('headers', stalled['timingsMs'])
+            self.assertNotIn('body', stalled['timingsMs'])
+            failure = runner.probe(f'http://127.0.0.1:{server.server_port}/truncated')
+            self.assertFalse(failure['ok'])
+            self.assertEqual((failure['error'], failure['ipFamily'], failure['failedPhase']),
+                             ('IncompleteResponse', 'IPv4', 'body'))
+            self.assertTrue({'dns', 'tcp', 'headers', 'body', 'total'} <= failure['timingsMs'].keys())
         finally:
             server.shutdown()
             server.server_close()
             thread.join()
+
+    def test_ipv6_failure_retained_after_recovery_and_scoped_to_alert(self):
+        import socket
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from threading import Thread
+        class IPv6Server(ThreadingHTTPServer):
+            address_family = socket.AF_INET6
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_error(503)
+            def log_message(self, *args):
+                pass
+        with IPv6Server(('::1', 0), Handler) as server:
+            Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.shutdown)
+            self.item['healthUrl'] = self.item['publicUrl'] = f'http://[::1]:{server.server_port}/'
+            with patch.dict(runner.os.environ, {'no_proxy': '*'}), patch.object(runner, 'status', return_value={'active': True}):
+                request = {'operation': 'health_all', 'service': '__host__'}
+                report = runner.handle(request, self.config)['services'][0]
+                failure = report['probes']['public']
+                self.assertEqual((failure['ipFamily'], failure['error'], failure['failedPhase']),
+                                 ('IPv6', 'HTTPError', 'headers'))
+                self.assertEqual(failure['status'], 503)
+                self.assertGreaterEqual(failure['timingsMs']['total'], failure['timingsMs']['tcp'])
+                with patch.object(runner, 'probe', return_value={'ok': True}):
+                    self.assertEqual(runner.handle(request, self.config)['services'][0]['status'], 'healthy')
+                    evidence = runner.handle({'operation': 'inspect', 'service': 'fixture',
+                                              'probeAlertStart': report['checkedAt']}, self.config)
+                saved = [row for row in evidence['originalProbeFailures'] if row['probe'] == 'public']
+                self.assertEqual(saved, [dict(checkedAt=failure['startedAt'], probe='public', **failure)])
+                self.assertEqual(runner.incident_probe_failures('other', report['checkedAt']), [])
+                self.assertEqual(runner.incident_probe_failures('fixture', '2020-01-01T00:00:00Z'), [])
+
+    def test_failed_dns_has_no_invented_family_or_tcp_time(self):
+        import socket
+        with patch.dict(runner.os.environ, {'no_proxy': '*'}), patch.object(socket, 'getaddrinfo',
+                side_effect=socket.gaierror(socket.EAI_AGAIN, 'Temporary failure in name resolution')):
+            failure = runner.probe('https://fixture.invalid')
+        self.assertIsNone(failure['ipFamily'])
+        self.assertEqual((failure['error'], failure['errno'], failure['failedPhase']), ('gaierror', socket.EAI_AGAIN, 'dns'))
+        self.assertNotIn('tcp', failure['timingsMs'])
 
     def test_maintenance_evidence_reads_reboot_kernel_and_unit_state(self):
         root = Path(self.temp.name)

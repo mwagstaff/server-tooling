@@ -267,6 +267,25 @@ as deploying the application. For a runner-only fix, atomically replace the revi
 keeping the private copy mode `0700`. Each check/action starts a fresh runner, so
 this needs no application restart, credential rotation or full reprovisioning.
 
+### Dashboard HTTP probe history
+
+For a `ServiceHealthFailing` incident, open **Collected evidence** and look for
+`originalProbeFailures`. These are failed scheduled HTTP checks on the affected
+host, with the probe start time in UTC, local or public endpoint, HTTP status
+when available, original error class and failure phase. Times are milliseconds
+spent in DNS, TCP, TLS (including proxy tunnel setup if applicable), request
+send, waiting for response headers, and body read, plus total elapsed time.
+Only reached phases are recorded. IP family identifies the connected or last
+attempted socket. DNS failures have no family. Failed TCP attempts also record
+their family and duration. Address selection follows the OS resolver order.
+
+The private runner retains failures for seven days in `probe-failures.sqlite`.
+The responder copies the service's samples from five minutes before through one
+minute after the alert start into incident evidence. This covers the three-minute
+pending period. A later successful recheck preserves the original evidence.
+Older incidents can lack this field, and an empty list means no matching HTTP
+failure was recorded. Process-only failures do not generate HTTP error records.
+
 ### Kidsplorers events worker: process check on a headless Mini
 
 `kidsplorers-events-worker` runs on Mini as `com.kidsplorers.events-worker`,

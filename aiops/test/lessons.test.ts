@@ -287,13 +287,16 @@ for(const healthy of [true,false]) test(`cleared health alerts are rechecked wit
  const store=new Store(':memory:');t.after(()=>store.db.close());
  const alert={...raw(),labels:{host:'sky',service:'top-scores',alertname:'ServiceHealthFailing'}};
  const i=store.ingest(alertsFromWebhook({alerts:[alert]},c)[0]).incident;
+ const original=[{probe:'public',error:'TimeoutError',ipFamily:'IPv6',failedPhase:'headers',timingsMs:{total:8021}}];
+ i.evidence={originalProbeFailures:original};
  i.status='needs_review';i.resolvedAt=new Date().toISOString();i.verification={healthy:false,alertFiring:true};store.put(i);
  store.set('summary:resolved:'+i.id,true);
  let inspections=0;
- const inspect=async(_c:any,_s:any,operation:string)=>{assert.equal(operation,'inspect');inspections++;return {healthy,status:{active:healthy},health:{ok:healthy},logs:{}};};
+ const inspect=async(_c:any,_s:any,operation:string,extra:any)=>{assert.equal(operation,'inspect');assert.equal(extra.probeAlertStart,i.alert.startsAt);inspections++;return {healthy,originalProbeFailures:[],status:{active:healthy},health:{ok:healthy},logs:{}};};
  t.mock.method(globalThis,'fetch',async()=>Response.json([]));
  const engine=new Engine(c,store,inspect as any,async()=>{throw new Error('No model on read-only recheck');});
  await engine.tick();await engine.tick();
+ assert.deepEqual(store.get(i.id)!.evidence.originalProbeFailures,original);
  assert.equal(inspections,1);assert.equal(store.get(i.id)!.status,healthy?'healthy':'needs_review');
  assert.equal(store.get(i.id)!.verification.alertFiring,false);
  assert.equal(store.events(i.id).filter(e=>e.kind==='summary').length,healthy?1:0);

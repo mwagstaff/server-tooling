@@ -22,8 +22,9 @@ export class Engine {
     const host=this.config.services.find(s=>s.name===service)?.host;
     return this.store.setting('paused',false) || this.store.setting(`paused:${service}`,false) || Boolean(host && this.store.maintenance(host,service));
   }
-  async collect(s: Service) {
-    const local = await this.run(this.config,s,'inspect');
+  async collect(s: Service, incident?: Incident) {
+    const extra = incident?.alert.name==='ServiceHealthFailing' ? {probeAlertStart:incident.alert.startsAt} : {};
+    const local = await this.run(this.config,s,'inspect',extra);
     if (local.error || !local.status) throw new Error(local.error || 'Host inspection unavailable');
     const evidence: any = {...local, logs:redact(local.logs)};
     if (s.publicUrl) {
@@ -63,7 +64,8 @@ export class Engine {
     if(this.busy)throw new Error('Another investigation is running; retry shortly');
     this.busy=true;
     try {
-      const fresh=await this.collect(s);
+      const fresh=await this.collect(s,i);
+      if(i.evidence?.originalProbeFailures?.length) fresh.originalProbeFailures=i.evidence.originalProbeFailures;
       const firing=await this.alertStillFiring(i);
       i.evidence=fresh;
       i.verification={healthy:fresh.healthy,public:fresh.public,alertFiring:firing};
@@ -263,7 +265,7 @@ export class Engine {
     }
     i.status='investigating';this.store.put(i);
     if(runbook.id==='ollama-updater')return this.investigateUpdater(i,s);
-    try {i.evidence=await this.collect(s);}
+    try {i.evidence=await this.collect(s,i);}
     catch(e) {i.diagnosis='Cannot reach the host or inspect this service. '+redact(String(e));return this.finish(i,'unreachable');}
     // Fixed, read-only queries: model output never controls a query or URL.
     const selector = `service=${JSON.stringify(s.name)},host=${JSON.stringify(s.host)}`;

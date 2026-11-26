@@ -3,12 +3,15 @@
 import contextlib
 import fcntl
 import hashlib
+import http.client
 import json
 import os
 import platform
 import re
 import shutil
 import sqlite3
+import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -41,29 +44,117 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def probe(url, user_agent=None):
+    started = time.monotonic()
+    timings = {}
+    trace = {'startedAt': datetime.now(timezone.utc).isoformat(), 'ipFamily': None, 'timingsMs': timings}
+    phase = 'setup'
+    since = started
+
+    def advance(next_phase):
+        nonlocal phase, since
+        now = time.monotonic()
+        timings[phase] = round(timings.get(phase, 0) + (now - since) * 1000, 2)
+        phase, since = next_phase, now
+
+    # urllib keeps its proxy, TLS validation, redirect and HTTP semantics. Only
+    # this request's connection is instrumented, including unsuccessful connects.
+    def connect(address, timeout, source_address=None):
+        advance('dns')
+        addresses = socket.getaddrinfo(*address, type=socket.SOCK_STREAM)
+        advance('tcp')
+        last_error = OSError('No addresses returned')
+        for family, kind, proto, _, target in addresses:
+            attempt_start = time.monotonic()
+            trace['ipFamily'] = {socket.AF_INET: 'IPv4', socket.AF_INET6: 'IPv6'}.get(family)
+            sock = None
+            try:
+                sock = socket.socket(family, kind, proto)
+                sock.settimeout(timeout)
+                if source_address:
+                    sock.bind(source_address)
+                sock.connect(target)
+                return sock
+            except OSError as exc:
+                trace.setdefault('connectFailures', []).append({
+                    'ipFamily': trace['ipFamily'], 'error': type(exc).__name__, 'errno': exc.errno,
+                    'elapsedMs': round((time.monotonic() - attempt_start) * 1000, 2)})
+                last_error = exc
+                if sock is not None:
+                    sock.close()
+        raise last_error
+
+    class ConnectionTiming:
+        def connect(self):
+            def open_socket(*args):
+                sock = connect(*args)
+                if isinstance(self, http.client.HTTPSConnection):
+                    advance('tls')
+                return sock
+            self._create_connection = open_socket
+            super().connect()
+            advance('request')
+
+        def getresponse(self):
+            advance('headers')
+            response = super().getresponse()
+            advance('body')
+            return response
+
+    class HTTP(ConnectionTiming, http.client.HTTPConnection):
+        pass
+
+    class HTTPS(ConnectionTiming, http.client.HTTPSConnection):
+        pass
+
+    class HTTPHandler(urllib.request.HTTPHandler):
+        def http_open(self, req):
+            return self.do_open(HTTP, req)
+
+    class HTTPSHandler(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            return self.do_open(HTTPS, req, context=self._context)
+
+    result = {'ok': False}
     try:
         if user_agent:
             url = urllib.request.Request(url, headers={'User-Agent': user_agent})
-        deadline = time.monotonic() + 8
-        with urllib.request.build_opener(NoRedirect).open(url, timeout=8) as response:
-            # Drain streamed pages: closing after headers creates false abort errors.
+        with urllib.request.build_opener(NoRedirect, HTTPHandler, HTTPSHandler).open(url, timeout=8) as response:
+            result['status'] = response.status
             size = 0
             while True:
                 chunk = response.read1(65536)
                 if not chunk:
+                    expected = response.headers.get('Content-Length')
+                    if expected is not None and size != int(expected):
+                        result.update(error='IncompleteResponse', expectedBytes=int(expected), receivedBytes=size)
+                    else:
+                        result['ok'] = 200 <= response.status < 300
                     break
                 size += len(chunk)
-                if size > 8 * 1024 * 1024 or time.monotonic() > deadline:
-                    return {'ok': False, 'error': 'ResponseLimitExceeded'}
-            expected = response.headers.get('Content-Length')
-            if expected is not None and size != int(expected):
-                return {'ok': False, 'error': 'IncompleteResponse'}
-            return {'ok': 200 <= response.status < 300, 'status': response.status}
+                if size > 8 * 1024 * 1024 or time.monotonic() > started + 8:
+                    result.update(error='ResponseLimitExceeded', receivedBytes=size,
+                                  reason='size limit' if size > 8 * 1024 * 1024 else 'time limit')
+                    break
     except urllib.error.HTTPError as exc:
         exc.close()
-        return {'ok': False, 'status': exc.code, 'error': 'HTTPError'}
+        result.update(status=exc.code, error='HTTPError')
+        phase = 'headers'
     except Exception as exc:
-        return {'ok': False, 'error': type(exc).__name__}
+        cause = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+        result['error'] = type(cause).__name__
+        if isinstance(cause, OSError):
+            result['errno'] = cause.errno
+            if isinstance(cause, ssl.SSLError):
+                result['reason'] = getattr(cause, 'reason', None) or type(cause).__name__
+            elif cause.strerror:
+                result['reason'] = clean(cause.strerror)[:160]
+            elif isinstance(cause, TimeoutError):
+                result['reason'] = 'timed out'
+    if not result['ok']:
+        result['failedPhase'] = phase
+    advance('done')
+    timings['total'] = round((time.monotonic() - started) * 1000, 2)
+    return {**result, **trace}
 
 
 def launchd_service(item):
@@ -249,20 +340,52 @@ def inspect(item):
 def service_health(item):
     """Read-only dashboard checks, without collecting logs or invoking recovery."""
     checked = datetime.now(timezone.utc).isoformat()
+    probes = {}
     try:
         update = None
-        checks = {'process': status(item)['active'], 'endpoint': probe(item['healthUrl'])['ok']}
+        checks = {'process': status(item)['active']}
+        probes['endpoint'] = probe(item['healthUrl'])
         if item.get('publicUrl'):
-            checks['public'] = probe(item['publicUrl'], 'ServerToolingMonitoring/1.0')['ok']
+            probes['public'] = probe(item['publicUrl'], 'ServerToolingMonitoring/1.0')
+        checks.update({name: result['ok'] for name, result in probes.items()})
         if item['name'] == 'kidsplorers-events-worker':
             with urllib.request.build_opener(NoRedirect).open(item['healthUrl'], timeout=8) as response:
                 data = json.loads(response.read(65536))
             checks.update(worker_health(data))
             update = ollama_update_evidence()
         return {'name': item['name'], 'status': 'healthy' if all(checks.values()) else 'unhealthy',
-                'checkedAt': checked, 'checks': checks, **({'ollamaUpdate': update} if update is not None else {})}
+                'checkedAt': checked, 'checks': checks, 'probes': probes, **({'ollamaUpdate': update} if update is not None else {})}
     except Exception:
-        return {'name': item['name'], 'status': 'unknown', 'checkedAt': checked, 'checks': {}}
+        return {'name': item['name'], 'status': 'unknown', 'checkedAt': checked, 'checks': {}, 'probes': probes}
+
+
+def retain_probe_failures(reports):
+    path = ROOT / 'probe-failures.sqlite'
+    rows = [(report['name'], result.get('startedAt', report['checkedAt']), name, json.dumps(result))
+            for report in reports for name, result in report.get('probes', {}).items()
+            if not result['ok']]
+    if not rows and not path.exists():
+        return
+    cutoff = datetime.fromtimestamp(time.time() - 7 * 86400, timezone.utc).isoformat()
+    with contextlib.closing(sqlite3.connect(path)) as db, db:
+        db.execute('CREATE TABLE IF NOT EXISTS failures '
+                   '(service TEXT, checked TEXT, probe TEXT, result TEXT, PRIMARY KEY(service, checked, probe))')
+        db.execute('CREATE INDEX IF NOT EXISTS failures_checked ON failures(checked)')
+        db.execute('DELETE FROM failures WHERE checked < ?', (cutoff,))
+        db.executemany('INSERT OR IGNORE INTO failures VALUES (?, ?, ?, ?)', rows)
+
+
+def incident_probe_failures(service, alert_start):
+    # Three minutes pending plus scrape and scheduling margin, through firing.
+    start = datetime.fromisoformat(alert_start.replace('Z', '+00:00')).timestamp()
+    bounds = [datetime.fromtimestamp(start + offset, timezone.utc).isoformat() for offset in (-300, 60)]
+    path = ROOT / 'probe-failures.sqlite'
+    if not path.exists():
+        return []
+    with contextlib.closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
+        rows = db.execute('SELECT checked, probe, result FROM failures WHERE service=? '
+                          'AND checked BETWEEN ? AND ? ORDER BY checked, probe LIMIT 48', (service, *bounds))
+        return [dict(checkedAt=at, probe=name, **json.loads(result)) for at, name, result in rows]
 
 
 def ollama_update_evidence(now=None):
@@ -415,12 +538,23 @@ def handle(request, config):
     name = request.get('service')
     if name == '__host__' and operation == 'health_all':
         with ThreadPoolExecutor(max_workers=16) as pool:
-            return {'services': list(pool.map(service_health, config['services']))}
+            reports = list(pool.map(service_health, config['services']))
+        try:
+            retain_probe_failures(reports)
+        except (OSError, sqlite3.Error) as exc:
+            print('Probe history write failed: ' + type(exc).__name__, file=sys.stderr)
+        return {'services': reports}
     item = next((s for s in config['services'] if s['name'] == name), None)
     if not item and not (name == '__host__' and operation == 'inspect'):
         raise ValueError('Unregistered service')
     if operation == 'inspect':
-        return inspect(item)
+        evidence = inspect(item)
+        if item and request.get('probeAlertStart'):
+            try:
+                evidence['originalProbeFailures'] = incident_probe_failures(name, request['probeAlertStart'])
+            except (sqlite3.Error, OSError) as exc:
+                evidence['probeHistoryError'] = type(exc).__name__
+        return evidence
     if operation not in ('restart', 'retry', 'redeploy', 'update_ollama'):
         raise ValueError('Unregistered operation')
     if platform.system() == 'Linux':
