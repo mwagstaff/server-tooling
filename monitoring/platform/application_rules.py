@@ -30,6 +30,31 @@ def application_rules(services, host, alert):
             rules[-1]['labels']['component'] = 'ollama-updater'
             rules[-1]['annotations']['description'] = host + ' / kidsplorers-events-worker: {{ printf "%.3g" $value }}'
 
+    bins = 'service="bromley-bins",kind="app"'
+    stamp = 'bins_council_last_success_timestamp_seconds'
+    for feed, name, interval, duration, summary in [
+        ('collections', 'BromleyCalendarProbeOverdue', 15 * 60, '30m',
+         'Regular bin schedule check overdue: inspect the uncached reference calendar and calendar_probe_failed on Sky'),
+        ('holidays', 'BromleyHolidayRefreshOverdue', 6 * 3600 + 900, '6h45m',
+         'Holiday timetable refresh overdue: inspect the council page, parser and saved snapshot on Sky'),
+    ]:
+        series = f'{stamp}{{{bins},feed="{feed}"}}'
+        add('bromley-bins', name, f'time() - max({series}) > {interval}', duration, summary)
+
+    lookups = f'bins_cache_requests_total{{{bins},cache="collections",result=~"miss|stale|error"}}'
+    failed = lookups.replace('miss|stale|error', 'stale|error')
+    bad = f'sum(increase({failed}[30m]))'
+    add('bromley-bins', 'BromleyCalendarFetchFailures',
+        f'({bad} >= 5) and ({bad} / clamp_min(sum(increase({lookups}[30m])), 1) >= 0.5) '
+        f'and (sum(increase({failed}[10m])) > 0)', '30m',
+        'Property calendar refresh failures have persisted for 30 minutes. Check council responses and stale cache use on Sky')
+    missing = [f'(up{{{bins}}} == 1 unless on(service,host) {stamp}{{{bins},feed="{f}"}})'
+               for f in ('collections', 'holidays')]
+    missing += [f'(up{{{bins}}} == 1 unless on(service,host) bins_cache_requests_total{{{bins},cache="collections",result="{r}"}})'
+                for r in ('miss', 'stale', 'error')]
+    add('bromley-bins', 'BromleyCouncilTelemetryMissing', 'max(' + ' or '.join(missing) + ')', '15m',
+        'Bromley API is being scraped but council feed monitoring evidence is missing')
+
     planner = 'service="train-track-planner"'
     for name, expr, duration, summary in [
         ('PlannerTimetableUpdateFailed', f'timetable_ingestion_last_result{{{planner},result=~"error|gap"}} == 1', '1m', 'Planner timetable update failed'),

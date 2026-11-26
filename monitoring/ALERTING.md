@@ -176,6 +176,10 @@ when the recovery message's actual Subject was correct. Keep the ordinary status
 text so recovery notifications can appear separately; the incident reference
 still connects both messages. Existing Gmail conversations are not renamed.
 
+Ordinary human notifications group by affected host and severity. A new group waits 30 seconds, then updates at 15-minute intervals. A shared public outage sends its first warning immediately. AIOps webhooks still receive per-alert groups on their existing schedule.
+
+Each AIOps responder sends at most one successful summary per channel every 15 minutes. An idle channel sends on its next delivery tick. Queued updates use the latest summary for each incident and combine up to 50 incidents per digest. Individual assessments remain in the incident journal. The backlog alert counts summaries waiting beyond the digest window.
+
 The Alertmanager `pushover` receiver also emails every notification, including
 resolutions and 4-hour repeats, directly to Gmail through the shared Plunk SMTP
 account (`secrets/SMTP_PASSWORD`, copied from Sky's Plunk secret by `install.py`

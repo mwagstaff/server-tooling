@@ -30,6 +30,11 @@ export function metrics(config:Config,store:Store,health:HealthMonitor,now=Date.
     !store.maintenance(i.host,i.service,now) && !store.setting('paused',false) && !store.setting(`paused:${i.service}`,false));
   emit('aiops_incident_oldest_seconds',queue.length?Math.max(...queue.map(i=>(now-Date.parse(i.created))/1000)):0);
   const pending=store.db.prepare('SELECT COUNT(*) AS n FROM notifications WHERE delivered=0').get();
+  // Exclude the normal digest window. Legacy queued rows have no timestamp
+  // and count immediately so upgrades preserve visibility of an existing backlog.
+  const overdue=store.db.prepare(`SELECT COUNT(*) AS n FROM notifications WHERE delivered=0
+    AND coalesce(json_extract(data,'$.queuedAt'),0)<=?`).get(now-15*60000);
+  emit('aiops_notifications_overdue',Number(overdue?.n||0));
   const failed=store.db.prepare('SELECT COUNT(*) AS n FROM notifications WHERE delivered=0 AND attempts>0').get();
   emit('aiops_notifications_pending',Number(pending?.n||0));
   emit('aiops_notifications_failed',Number(failed?.n||0));

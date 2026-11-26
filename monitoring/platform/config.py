@@ -70,7 +70,7 @@ def make_rules(services, target, aiops=False, monitor=None, logging=False):
             ('AIOpsReconciliationStalled', 'time() - aiops_reconcile_timestamp_seconds > 180', '3m', 'AIOps cannot reconcile current alerts'),
             ('AIOpsProcessingStalled', 'aiops_incident_oldest_seconds > 1200', '5m', 'AIOps incidents have waited over twenty minutes'),
             ('AIOpsNotificationFailures', 'aiops_notifications_failed > 0', '5m', 'AIOps summary delivery is failing'),
-            ('AIOpsNotificationBacklog', 'aiops_notifications_pending > 0', '15m', 'AIOps summaries remain undelivered'),
+            ('AIOpsNotificationBacklog', '(aiops_notifications_overdue or aiops_notifications_pending) > 0', '15m', 'AIOps summaries remain undelivered'),
             ('ServiceHealthFailing', 'aiops_service_healthy == 0', '3m', '{{ $labels.service }} dashboard health checks are failing'),
             ('ServiceHealthStale', 'time() - aiops_service_checked_timestamp_seconds > 90', '3m', '{{ $labels.service }} health checks are stale'),
         ]:
@@ -202,7 +202,7 @@ def render(root, monitor, target, target_ip, monitor_ip, services, watchdog=Fals
         'send_resolved': True,
         'priority': '{{ if eq .Status "resolved" }}0{{ else if eq .CommonLabels.severity "critical" }}1{{ else }}0{{ end }}',
         'title': '[{{ .Status | toUpper }}] {{ .CommonLabels.host }} {{ .CommonLabels.service }}',
-        'message': '{{ range .Alerts }}{{ .Annotations.summary }}\nRef ' + INCIDENT_REF + '\n{{ end }}',
+        'message': '{{ range .Alerts }}{{ .Status }}: {{ .Annotations.summary }}\nRef ' + INCIDENT_REF + '\n{{ end }}',
         'url': dashboard_url, 'url_title': 'Monitoring dashboards',
     }]}]
     # Searchable mirror of every Pushover; sent to Gmail, not the AIOps intake address.
@@ -214,14 +214,14 @@ def render(root, monitor, target, target_ip, monitor_ip, services, watchdog=Fals
             # Gmail can group messages whose subjects differ only in bracketed tags.
             # Keep the state in the ordinary subject text too, so recovery is visible.
             'headers': {'Subject': '[{{ .Status | toUpper }}] {{ if eq .Status "resolved" }}Resolved:{{ else }}Firing:{{ end }} {{ .CommonLabels.host }} {{ .CommonLabels.service }} '
-                                   '{{ .CommonLabels.alertname }} · {{ with index .Alerts 0 }}' + INCIDENT_REF + '{{ end }}'
+                                   '{{ with .CommonLabels.alertname }}{{ . }}{{ else }}{{ .CommonLabels.severity }} alerts{{ end }} · {{ with index .Alerts 0 }}' + INCIDENT_REF + '{{ end }}'
                                    '{{ if gt (len .Alerts) 1 }} ({{ len .Alerts }} alerts){{ end }}',
                         'Auto-Submitted': 'auto-generated'},
             'html': ALERT_EMAIL_HTML.replace('DASHBOARD_URL', dashboard_url),
             'text': ALERT_EMAIL_TEXT.replace('DASHBOARD_URL', dashboard_url),
         }]
     routes = [{'matchers': ['alertname="MonitoringWatchdog"'], 'receiver': 'watchdog' if watchdog else 'silent', 'group_wait': '0s', 'group_interval': '1m', 'repeat_interval': '1m'}]
-    routes.append({'matchers': ['alertname="SharedPublicOutage"'], 'receiver': 'pushover', 'group_by': ['host', 'alertname'], 'group_wait': '0s', 'group_interval': '1m'})
+    routes.append({'matchers': ['alertname="SharedPublicOutage"'], 'receiver': 'pushover', 'group_by': ['host', 'alertname'], 'group_wait': '0s', 'group_interval': '15m'})
     if watchdog:
         receivers.append({'name': 'watchdog', 'webhook_configs': [{'url_file': str(root / 'secrets' / ('HEALTHCHECKS_PING_URL_' + monitor.upper())), 'send_resolved': False}]})
     # Optional private responder; original Pushover/watchdog delivery stays intact.
@@ -242,7 +242,7 @@ def render(root, monitor, target, target_ip, monitor_ip, services, watchdog=Fals
                               'group_wait': '0s', 'group_interval': '1m', 'repeat_interval': '4h'})
         routes.insert(0, {'receiver':'aiops', 'matchers':['alertname="AIOpsPipelineCanary"'],
                           'group_wait':'0s', 'group_interval':'1m', 'repeat_interval':'1m'})
-    routes.append({'receiver': 'pushover'})
+    routes.append({'receiver': 'pushover', 'group_by': ['host', 'severity'], 'group_interval': '15m'})
     write_json(root / 'alertmanager.json', {'global': {'resolve_timeout': '5m'},
         'route': {'receiver': 'pushover', 'group_by': ['host', 'service', 'alertname'], 'group_wait': '30s', 'group_interval': '5m', 'repeat_interval': '4h', 'routes': routes},
         'receivers': receivers,

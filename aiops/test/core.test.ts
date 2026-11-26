@@ -429,3 +429,38 @@ test('incident reference matches the Alertmanager fingerprint template and survi
   assert.equal(i.status,'needs_review');
   assert.equal(actions,0);assert.equal(models,0);s.db.close();
  });
+
+test('channel cooldown batches incidents and replaces queued firing with latest resolution across retries',async t=>{
+  const s=new Store(':memory:');
+  const c={...config,notification:{smtpHost:'smtp.test',emailTo:'test@example.com'}};
+  const subjects:string[]=[],bodies:string[]=[];
+  let fail=false;
+  t.mock.method(nodemailer,'createTransport',()=>({sendMail:async(mail:any)=>{
+    if(fail) throw Error('SMTP unavailable');
+    subjects.push(mail.subject);bodies.push(mail.text);
+  },close:()=>{}}) as any);
+  const first=s.ingest(makeAlert()).incident;
+  enqueueSummary(c,s,first);
+  await flushNotifications(c,s);
+  const second=s.ingest(makeAlert({name:'Second'})).incident;
+  enqueueSummary(c,s,second);
+  const third=s.ingest(makeAlert({name:'Third'})).incident;
+  enqueueSummary(c,s,third);
+  await flushNotifications(c,s);
+  assert.equal(subjects.length,1);
+  t.mock.timers.enable({apis:['Date'],now:Date.now()+15*60000});
+  fail=true;
+  await flushNotifications(c,s);
+  second.resolvedAt=new Date().toISOString();s.put(second);enqueueSummary(c,s,second);
+  fail=false;
+  await flushNotifications(c,s);assert.equal(subjects.length,1);
+  t.mock.timers.tick(31000);
+  await flushNotifications(c,s);
+  assert.equal(subjects.length,2);
+  assert.match(subjects[1],/2 incident updates/);
+  assert.match(bodies[1],/AIOps RESOLVED.*Second/);
+  assert.doesNotMatch(bodies[1],/ACTION REQUIRED.*Second/);
+  assert.match(bodies[1],/ACTION REQUIRED.*Third/);
+  assert.equal(s.db.prepare('SELECT count(*) AS n FROM notifications WHERE delivered=0').get()?.n,0);
+  s.db.close();
+});

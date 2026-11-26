@@ -379,6 +379,42 @@
       ]
     },
     {
+      "name": "AIOps digest waiting normally then overdue",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "aiops_notifications_pending",
+          "values": "1x60"
+        },
+        {
+          "series": "aiops_notifications_overdue",
+          "values": "0x25 1x35"
+        }
+      ],
+      "promql_expr_test": [
+        {
+          "expr": "count(ALERTS{alertname=\"AIOpsNotificationBacklog\",alertstate=\"firing\"}) or vector(0)",
+          "eval_time": "20m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 0
+            }
+          ]
+        },
+        {
+          "expr": "count(ALERTS{alertname=\"AIOpsNotificationBacklog\",alertstate=\"firing\"}) or vector(0)",
+          "eval_time": "50m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 1
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "ServiceHealthStale detects failure",
       "interval": "1m",
       "input_series": [
@@ -681,6 +717,260 @@
         {
           "expr": "count(ALERTS{alertname=\"TopScoresBSDUpstreamErrorsCritical\",alertstate=\"firing\"}) or vector(0)",
           "eval_time": "20m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "BromleyCalendarProbeOverdue",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "bins_council_last_success_timestamp_seconds{service=\"bromley-bins\",kind=\"app\",host=\"sky\",feed=\"collections\"}",
+          "values": "0x50 3060x2"
+        }
+      ],
+      "promql_expr_test": [
+        {
+          "expr": "count(ALERTS{alertname=\"BromleyCalendarProbeOverdue\",alertstate=\"firing\",host=\"sky\",service=\"bromley-bins\"}) or vector(0)",
+          "eval_time": "30m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 0
+            }
+          ]
+        },
+        {
+          "expr": "count(ALERTS{alertname=\"BromleyCalendarProbeOverdue\",alertstate=\"firing\",host=\"sky\",service=\"bromley-bins\"}) or vector(0)",
+          "eval_time": "46m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "expr": "count(ALERTS{alertname=\"BromleyCalendarProbeOverdue\",alertstate=\"firing\",host=\"sky\",service=\"bromley-bins\"}) or vector(0)",
+          "eval_time": "51m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "BromleyHolidayRefreshOverdue",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "bins_council_last_success_timestamp_seconds{service=\"bromley-bins\",kind=\"app\",host=\"sky\",feed=\"holidays\"}",
+          "values": "0x800 48060x2"
+        }
+      ],
+      "promql_expr_test": [
+        {
+          "expr": "count(ALERTS{alertname=\"BromleyHolidayRefreshOverdue\",alertstate=\"firing\",host=\"sky\",service=\"bromley-bins\"}) or vector(0)",
+          "eval_time": "12h",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 0
+            }
+          ]
+        },
+        {
+          "expr": "count(ALERTS{alertname=\"BromleyHolidayRefreshOverdue\",alertstate=\"firing\",host=\"sky\",service=\"bromley-bins\"}) or vector(0)",
+          "eval_time": "13h1m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "expr": "count(ALERTS{alertname=\"BromleyHolidayRefreshOverdue\",alertstate=\"firing\",host=\"sky\",service=\"bromley-bins\"}) or vector(0)",
+          "eval_time": "13h21m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "BromleyCalendarFetchFailures",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "bins_cache_requests_total{service=\"bromley-bins\",kind=\"app\",host=\"sky\",cache=\"collections\",result=\"error\"}",
+          "values": "0 1x30 1+1x35 36x35"
+        },
+        {
+          "series": "bins_cache_requests_total{service=\"bromley-bins\",kind=\"app\",host=\"sky\",cache=\"collections\",result=\"miss\"}",
+          "values": "0x105"
+        }
+      ],
+      "promql_expr_test": [
+        {
+          "expr": "count(ALERTS{alertname=\"BromleyCalendarFetchFailures\",alertstate=\"firing\",host=\"sky\",service=\"bromley-bins\"}) or vector(0)",
+          "eval_time": "30m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 0
+            }
+          ]
+        },
+        {
+          "expr": "count(ALERTS{alertname=\"BromleyCalendarFetchFailures\",alertstate=\"firing\",host=\"sky\",service=\"bromley-bins\"}) or vector(0)",
+          "eval_time": "52m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 0
+            }
+          ]
+        },
+        {
+          "expr": "count(ALERTS{alertname=\"BromleyCalendarFetchFailures\",alertstate=\"firing\",host=\"sky\",service=\"bromley-bins\"}) or vector(0)",
+          "eval_time": "70m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "expr": "count(ALERTS{alertname=\"BromleyCalendarFetchFailures\",alertstate=\"firing\",host=\"sky\",service=\"bromley-bins\"}) or vector(0)",
+          "eval_time": "85m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "BromleyCouncilTelemetryMissing",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "up{service=\"bromley-bins\",kind=\"app\",host=\"sky\"}",
+          "values": "1x30"
+        },
+        {
+          "series": "bins_council_last_success_timestamp_seconds{service=\"bromley-bins\",kind=\"app\",host=\"sky\",feed=\"holidays\"}",
+          "values": "0x30"
+        },
+        {
+          "series": "bins_council_last_success_timestamp_seconds{service=\"bromley-bins\",kind=\"app\",host=\"sky\",feed=\"collections\"}",
+          "values": "_x18 1000x10"
+        },
+        {
+          "series": "bins_cache_requests_total{service=\"bromley-bins\",kind=\"app\",host=\"sky\",cache=\"collections\",result=\"miss\"}",
+          "values": "0x30"
+        },
+        {
+          "series": "bins_cache_requests_total{service=\"bromley-bins\",kind=\"app\",host=\"sky\",cache=\"collections\",result=\"stale\"}",
+          "values": "0x30"
+        },
+        {
+          "series": "bins_cache_requests_total{service=\"bromley-bins\",kind=\"app\",host=\"sky\",cache=\"collections\",result=\"error\"}",
+          "values": "0x30"
+        }
+      ],
+      "promql_expr_test": [
+        {
+          "expr": "count(ALERTS{alertname=\"BromleyCouncilTelemetryMissing\",alertstate=\"firing\",host=\"sky\",service=\"bromley-bins\"}) or vector(0)",
+          "eval_time": "10m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 0
+            }
+          ]
+        },
+        {
+          "expr": "count(ALERTS{alertname=\"BromleyCouncilTelemetryMissing\",alertstate=\"firing\",host=\"sky\",service=\"bromley-bins\"}) or vector(0)",
+          "eval_time": "16m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "expr": "count(ALERTS{alertname=\"BromleyCouncilTelemetryMissing\",alertstate=\"firing\",host=\"sky\",service=\"bromley-bins\"}) or vector(0)",
+          "eval_time": "22m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Bromley serves stale schedules through a 12-minute council interruption",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "bins_cache_requests_total{service=\"bromley-bins\",kind=\"app\",host=\"sky\",cache=\"collections\",result=\"stale\"}",
+          "values": "0x20 20 37 52 66+14x8 178x45"
+        },
+        {
+          "series": "bins_cache_requests_total{service=\"bromley-bins\",kind=\"app\",host=\"sky\",cache=\"collections\",result=\"miss\"}",
+          "values": "0x20 26 28 30 31x8 31 44x45"
+        }
+      ],
+      "promql_expr_test": [
+        {
+          "expr": "count(max_over_time(ALERTS{alertname=\"BromleyCalendarFetchFailures\",alertstate=\"firing\",host=\"sky\",service=\"bromley-bins\"}[1h])) or vector(0)",
+          "eval_time": "1h",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 0
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Bromley tolerates sporadic failures amid healthy property refreshes",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "bins_cache_requests_total{service=\"bromley-bins\",kind=\"app\",host=\"sky\",cache=\"collections\",result=\"error\"}",
+          "values": "0+1x60"
+        },
+        {
+          "series": "bins_cache_requests_total{service=\"bromley-bins\",kind=\"app\",host=\"sky\",cache=\"collections\",result=\"miss\"}",
+          "values": "0+9x60"
+        }
+      ],
+      "promql_expr_test": [
+        {
+          "expr": "count(ALERTS{alertname=\"BromleyCalendarFetchFailures\",alertstate=\"firing\",host=\"sky\",service=\"bromley-bins\"}) or vector(0)",
+          "eval_time": "60m",
           "exp_samples": [
             {
               "labels": "{}",

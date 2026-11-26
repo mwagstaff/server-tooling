@@ -110,7 +110,7 @@ class PlatformTests(unittest.TestCase):
                 route = next(r for r in am['route']['routes'] if r.get('continue'))
                 self.assertEqual(route['receiver'], 'aiops')
                 self.assertIn('alertname!~"MonitoringWatchdog|AIOpsPipelineCanary"', route['matchers'])
-                self.assertEqual(am['route']['routes'][-1], {'receiver':'pushover'})
+                self.assertEqual(am['route']['routes'][-1], {'receiver':'pushover','group_by':['host','severity'],'group_interval':'15m'})
                 self.assertEqual(am['route']['routes'][0]['matchers'], ['alertname="AIOpsPipelineCanary"'])
                 self.assertEqual(sum(r['name']=='aiops' for r in am['receivers']), 1)
                 self.assertTrue(any(r['name']=='watchdog' for r in am['receivers']))

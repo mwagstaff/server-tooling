@@ -114,7 +114,7 @@ export function enqueueSummary(config: Config, store: Store, i: Incident) {
     const n = config.notification;
     if (channel === 'pushover' && !(n.pushoverToken && n.pushoverUser) ||
         channel === 'email' && !(n.smtpHost && n.emailTo)) continue;
-    store.db.prepare('INSERT INTO notifications(incident,channel,data) VALUES(?,?,?)').run(i.id,channel,JSON.stringify({title,text}));
+    store.db.prepare('INSERT INTO notifications(incident,channel,data) VALUES(?,?,?)').run(i.id,channel,JSON.stringify({title,text,queuedAt:Date.now()}));
   }
   store.event(i.id,'summary',{title,text});
   if(publicRecovered)store.set('summary:public-healthy:'+i.id,true);
@@ -123,11 +123,23 @@ export function enqueueSummary(config: Config, store: Store, i: Incident) {
 }
 
 export async function flushNotifications(config: Config, store: Store) {
-  const rows = store.db.prepare('SELECT * FROM notifications WHERE delivered=0 AND attempts<8 AND next<? LIMIT 5').all(Date.now());
-  for (const row of rows) {
-    const data = JSON.parse(row.data as string), n = config.notification;
+  for (const channel of ['pushover','email']) {
+    const gate = 'notification:next-send:'+channel;
+    if (Date.now() < store.setting(gate,0)) continue;
+    // Select the newest pending state before checking retry time. An older firing
+    // must never jump ahead of its queued resolution during a provider outage.
+    const rows = store.db.prepare(`SELECT id,incident,data,attempts FROM notifications
+      WHERE id IN (SELECT max(id) FROM notifications WHERE delivered=0 AND channel=? GROUP BY incident)
+      AND attempts<8 AND next<=? ORDER BY id LIMIT 50`).all(channel,Date.now());
+    if (!rows.length) continue;
+    const summaries = rows.map(row => JSON.parse(String(row.data)) as {title:string;text:string});
+    const data = summaries.length===1 ? summaries[0] : {
+      title:`[AIOps] ${config.host} responder · ${rows.length} incident updates`,
+      text:summaries.map((summary,index) => `${summary.title}\n- Incident: ${config.publicUrl}/?incident=${rows[index].incident}`).join('\n\n')
+    };
+    const n = config.notification;
     try {
-      if (row.channel === 'pushover') {
+      if (channel === 'pushover') {
         const response = await fetch('https://api.pushover.net/1/messages.json',{
           method:'POST',body:new URLSearchParams({token:n.pushoverToken!,user:n.pushoverUser!,
             title:data.title.slice(0,250),message:data.text.slice(0,1000),url:config.publicUrl,
@@ -143,12 +155,25 @@ export async function flushNotifications(config: Config, store: Store) {
           headers:{'X-AIOps-Summary':'true','Auto-Submitted':'auto-generated'}}); }
         finally { transport.close(); }
       }
-      store.db.prepare('UPDATE notifications SET delivered=1 WHERE id=?').run(row.id);
-      store.event(row.incident as string,'notification_delivered',{channel:row.channel});
     } catch(e) {
-      store.db.prepare('UPDATE notifications SET attempts=attempts+1,next=? WHERE id=?')
-        .run(Date.now() + Math.min(3600000, 30000 * 2 ** Number(row.attempts)),row.id);
-      store.event(row.incident as string,'notification_failed',{channel:row.channel,error:redact(String(e)).slice(0,200)});
+      const retryAt = Date.now()+30000;
+      store.set(gate,retryAt);
+      for (const row of rows) {
+        store.db.prepare('UPDATE notifications SET attempts=attempts+1,next=? WHERE id=?')
+          .run(Date.now()+Math.min(3600000,30000*2**Number(row.attempts)),row.id);
+        store.event(String(row.incident),'notification_failed',{channel,error:redact(String(e)).slice(0,200)});
+      }
+      continue;
     }
+    store.db.exec('BEGIN');
+    try {
+      store.set(gate,Date.now()+15*60000);
+      for (const row of rows) {
+        store.db.prepare('UPDATE notifications SET delivered=1 WHERE delivered=0 AND channel=? AND incident=? AND id<=?')
+          .run(channel,row.incident,row.id);
+        store.event(String(row.incident),'notification_delivered',{channel,batchSize:rows.length});
+      }
+      store.db.exec('COMMIT');
+    } catch(e) { store.db.exec('ROLLBACK');throw e; }
   }
 }

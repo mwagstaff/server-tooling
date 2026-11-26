@@ -12,6 +12,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, incident TEXT, at TEXT, kind TEXT, data TEXT);
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, data TEXT);
       CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY, incident TEXT, channel TEXT, data TEXT, attempts INTEGER DEFAULT 0, next INTEGER DEFAULT 0, delivered INTEGER DEFAULT 0);
+      CREATE INDEX IF NOT EXISTS pending_notifications ON notifications(channel,incident,id) WHERE delivered=0;
       CREATE TABLE IF NOT EXISTS email_seen (id TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS deliveries (key TEXT PRIMARY KEY, incident TEXT NOT NULL);
     `);
