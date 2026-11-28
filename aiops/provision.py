@@ -54,6 +54,10 @@ def services():
                  'publicUrl':item.get('public_url'),'runtimePort':item['runtime_port'],
                  'dependencies':[], 'autoActions':['restart','redeploy'] if pilot else [],
                  'approvalActions':['restart'], 'group':'top-scores-api' if pilot and name!='top-scores-web' else name}
+            if name=='kidsplorers-web':
+                # The independent blackbox probe keeps checking the public homepage.
+                row['healthUrl']=f"http://127.0.0.1:{item['port']}/healthcheck"
+                row['publicUrl']=item['public_url'].rstrip('/')+'/healthcheck'
             if name=='top-scores-web':
                 row['dependencies']=['top-scores']
                 row['dependencyProbes']={'top-scores':'http://127.0.0.1:3011/healthcheck'}

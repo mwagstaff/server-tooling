@@ -292,8 +292,8 @@
       "/home/mwagstaff/dev/kidsplorers/kidsplorers-web.log",
       "/home/mwagstaff/dev/kidsplorers/kidsplorers-web.error.log"
     ],
-    "healthUrl": "http://127.0.0.1:3200/",
-    "publicUrl": "https://kidsplorers.com",
+    "healthUrl": "http://127.0.0.1:3200/healthcheck",
+    "publicUrl": "https://kidsplorers.com/healthcheck",
     "runtimePort": 19213,
     "dependencies": [],
     "autoActions": [],
