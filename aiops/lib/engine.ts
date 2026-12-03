@@ -9,7 +9,7 @@ import {incidentGuide} from './investigation.ts';
 import {selectRunbook,assessMaintenance} from './runbooks.ts';
 import {isLoggingIncident,inspectLogging} from './logging.ts';
 import {identityLabels,canonicalHost} from './alerts.ts';
-import {infrastructureSpec,infrastructureOwner,inspectInfrastructure} from './infrastructure.ts';
+import {infrastructureSpec,infrastructureOwner,inspectInfrastructure,publicTunnelIncident,failedTunnels} from './infrastructure.ts';
 
 const delay = (ms:number) => new Promise(r=>setTimeout(r,ms));
 export class Engine {
@@ -142,6 +142,32 @@ export class Engine {
     i.diagnosis+='\nAutomatic patch update requested. The updater will recheck eligibility and drain active work; no operator action is needed while it waits.';
     wait();
   }
+  async recoverTunnel(i:Incident) {
+    if(!publicTunnelIncident(i) || infrastructureOwner(i)!==this.config.host ||
+      i.verification?.healthy!==false || i.verification.alertFiring!==true || i.resolvedAt)return;
+    const enabled=()=>this.store.setting('automatic',this.config.automatic) && !this.paused(i.service) &&
+      !this.store.maintenance(i.host,i.service) && !this.store.get(i.id)?.resolvedAt;
+    for(const name of failedTunnels(i,i.evidence.infrastructure.samples.current)) {
+      const attempted='tunnel:attempt:'+i.id+':'+name;
+      if(!enabled() || this.store.setting(attempted,false))continue;
+      const target={host:i.host,name};
+      try {
+        const evidence=await this.run(this.config,target,'inspect_tunnel');
+        this.store.event(i.id,'tunnel_inspection',{name,...evidence});
+        if(evidence.eligible!==true || await this.alertStillFiring(i)!==true || !enabled())continue;
+        this.store.set(attempted,true);
+        i.action='restart_cloudflared';i.status='acting';i.attempts++;this.store.put(i);
+        const actionId=i.id+'_'+name;
+        this.store.event(i.id,'action_requested',{action:i.action,actionId,service:name});
+        const result=await this.run(this.config,target,'restart_cloudflared',{actionId});
+        this.store.event(i.id,'action_result',{name,...result});
+        i.diagnosis+='\n'+name+': '+(result.ok?'Restart requested. Awaiting fresh public checks.':result.reason || result.error || 'Restart failed; review the action journal.');
+      } catch(e) {
+        i.diagnosis+='\n'+name+': '+redact(String(e)).slice(0,250);
+        this.store.event(i.id,'tunnel_error',{name,error:redact(String(e)).slice(0,250)});
+      }
+    }
+  }
   async tick() {
     if (this.busy) return;
     for(const incident of this.store.list().filter(i=>i.status==='queued' && this.store.maintenance(i.host,i.service)))
@@ -169,7 +195,7 @@ export class Engine {
         try {await this.recheckHealth(cleared.id);} catch(e) {this.store.event(cleared.id,'health_recheck_failed',{error:redact(String(e))});}
         return;
       }
-      const pending=this.store.list().find(x=>x.alert.name==='SharedPublicOutage' && x.status==='needs_review' &&
+      const pending=this.store.list().find(x=>publicTunnelIncident(x) && x.status==='needs_review' &&
         infrastructureOwner(x)===this.config.host && !this.paused(x.service) && !this.store.maintenance(x.host,x.service) &&
         Date.now()-Date.parse(x.alert.receivedAt)<this.config.staleAfterMs &&
         Date.now()-this.store.setting('public:recheck:'+x.id,0)>=60000);
@@ -183,7 +209,10 @@ export class Engine {
         pending.verification={healthy:evidence.healthy,alertFiring:await this.alertStillFiring(pending)};
         const latest=this.store.get(pending.id);if(latest?.resolvedAt)pending.resolvedAt=latest.resolvedAt;
         this.store.event(pending.id,'recovery_check',pending.verification);
-        if(evidence.healthy===true && pending.verification.alertFiring===false)this.finish(pending,'healthy');
+        const attempts=pending.attempts;
+        await this.recoverTunnel(pending);
+        if(pending.attempts>attempts)this.finish(pending,'needs_review');
+        else if(evidence.healthy===true && pending.verification.alertFiring===false)this.finish(pending,'healthy');
         else this.store.put(pending);
       } finally {this.busy=false;}
       return;
@@ -244,6 +273,7 @@ export class Engine {
       i.verification={healthy:logging.healthy,alertFiring:await this.alertStillFiring(i)};
       this.store.event(i.id,'evidence',i.evidence);
       const latest=this.store.get(i.id);if(latest?.resolvedAt)i.resolvedAt=latest.resolvedAt;
+      await this.recoverTunnel(i);
       return this.finish(i,logging.healthy===true && i.verification.alertFiring===false?'healthy':'needs_review');
     }
     const s=this.config.services.find(s=>s.name===i.service && s.host===i.host);

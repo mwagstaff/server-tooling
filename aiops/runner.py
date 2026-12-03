@@ -8,6 +8,7 @@ import json
 import os
 import platform
 import re
+import signal
 import shutil
 import sqlite3
 import socket
@@ -533,6 +534,60 @@ def request_ollama_update(item, action_id):
         return {'code': 0, 'queued': True, 'actionId': action_id}
 
 
+# Fixed local origins, public routes and supervised connectors. Alert data never
+# supplies a command, PID, URL or log path.
+TUNNELS = {
+    'sky-tunnel': ('Linux', 20241, 'api.skynolimit.dev', 4080, 'cloudflared', None),
+    'tab1-tunnel': ('Darwin', 20246, 'tab1.net', 3060, 'com.tab1.net.tunnel', 'tab1-mini-tunnel'),
+    'otter-tunnel': ('Darwin', 20247, 'otterandmosey.com', 3070, 'com.otter-and-mosey.tunnel', 'otter-mosey-mini-tunnel'),
+}
+
+
+def tunnel_evidence(name):
+    _, port, host, origin, unit, log = TUNNELS[name]
+    local = probe(urllib.request.Request(f'http://127.0.0.1:{origin}/healthcheck', headers={'Host': host}))
+    public = probe(f'https://{host}/healthcheck', 'ServerToolingMonitoring/1.0')
+    # /ready returns JSON on both HTTP 200 and HTTP 503.
+    ready = command(['curl', '-sS', '--max-time', '3', f'http://127.0.0.1:{port}/ready'])
+    try:
+        data = json.loads(ready['stdout'])
+        connections = data['readyConnections'] if data['status'] in (200, 503) else None
+    except (ValueError, KeyError, TypeError):
+        connections = None
+    if log:
+        logs = command(['tail', '-n', '300', str(Path.home() / 'Library/Logs' / log / 'stderr.log')])
+    else:
+        logs = command(['sudo', '-n', 'journalctl', '-u', unit, '--since=-10min', '-n', '300', '-o', 'cat', '--no-pager'])
+    lost = set()
+    registered = []
+    for line in logs['stdout'].splitlines():
+        match = re.match(r'^(\d{4}-\d\d-\d\dT[0-9:.]+Z) .*?(Lost connection with the edge|Connection terminated|Registered tunnel connection).*?connIndex=(\d+)', line)
+        if match and 0 <= time.time() - datetime.fromisoformat(match[1][:-1] + '+00:00').timestamp() < 600:
+            if match[2] == 'Registered tunnel connection':
+                registered.append(match[3])
+            else:
+                lost.add(match[3])
+    churn = len(set(registered)) < len(registered) or (connections == 0 and len(lost) >= 2)
+    return {'connections': connections, 'lostSlots': len(lost), 'registrations': len(registered),
+            'originStatus': local.get('status'), 'publicStatus': public.get('status'),
+            'eligible': type(connections) is int and logs['code'] == 0 and churn and local['ok']
+                        and public.get('status') in (502, 503, 504, 530)}
+
+
+def restart_tunnel(name):
+    if name == 'sky-tunnel':
+        return command(['sudo', '-n', 'systemctl', 'restart', 'cloudflared.service'], 90)
+    # The system LaunchDaemons run as the runner user with KeepAlive=true.
+    # Signal only the exact supervised cloudflared process, without root access.
+    unit = TUNNELS[name][4]
+    job = command(['launchctl', 'print', 'system/' + unit])
+    pid = re.search(r'^\s*pid = (\d+)$', job['stdout'], re.M)
+    if job['code'] or not pid or command(['ps', '-p', pid[1], '-o', 'comm='])['stdout'].strip() != '/opt/homebrew/bin/cloudflared':
+        return {'code': 1, 'reason': 'Expected supervised tunnel process unavailable'}
+    os.kill(int(pid[1]), signal.SIGTERM)
+    return {'code': 0, 'signalled': unit}
+
+
 def handle(request, config):
     operation = request.get('operation')
     name = request.get('service')
@@ -545,6 +600,11 @@ def handle(request, config):
             print('Probe history write failed: ' + type(exc).__name__, file=sys.stderr)
         return {'services': reports}
     item = next((s for s in config['services'] if s['name'] == name), None)
+    tunnel = name in TUNNELS and TUNNELS[name][0] == platform.system()
+    if tunnel and operation == 'inspect_tunnel':
+        return tunnel_evidence(name)
+    if tunnel and operation == 'restart_cloudflared':
+        item = {'name': name, 'group': name, 'autoActions': ['restart_cloudflared']}
     if not item and not (name == '__host__' and operation == 'inspect'):
         raise ValueError('Unregistered service')
     if operation == 'inspect':
@@ -555,7 +615,7 @@ def handle(request, config):
             except (sqlite3.Error, OSError) as exc:
                 evidence['probeHistoryError'] = type(exc).__name__
         return evidence
-    if operation not in ('restart', 'retry', 'redeploy', 'update_ollama'):
+    if operation not in ('restart', 'retry', 'redeploy', 'update_ollama', 'restart_cloudflared'):
         raise ValueError('Unregistered operation')
     if platform.system() == 'Linux':
         # The existing weekly upgrade owns package/service maintenance. Observe its
@@ -592,11 +652,16 @@ def handle(request, config):
                 return {'ok': False, 'reason': 'Service recovery cooldown'}
             if any(not probe(url)['ok'] for url in item.get('dependencyProbes', {}).values()):
                 return {'ok': False, 'reason': 'Dependency unhealthy'}
-            if operation != 'update_ollama' and inspect(item)['healthy'] and request.get('allowHealthy') is not True:
+            if operation == 'restart_cloudflared':
+                if not tunnel or not tunnel_evidence(name)['eligible']:
+                    return {'ok': False, 'reason': 'Tunnel flap no longer confirmed'}
+            elif operation != 'update_ollama' and inspect(item)['healthy'] and request.get('allowHealthy') is not True:
                 return {'ok': False, 'reason': 'Service is already healthy'}
             db.execute('INSERT INTO actions VALUES(?,?,?,NULL)', (action_id, name, time.time()))
             db.commit()  # Crash after this point must never replay an uncertain mutation.
-            if operation == 'update_ollama':
+            if operation == 'restart_cloudflared':
+                result = restart_tunnel(name)
+            elif operation == 'update_ollama':
                 result = request_ollama_update(item, action_id)
             elif operation == 'restart':
                 result = restart(item)

@@ -57,24 +57,36 @@ add(['AIOpsNotificationBacklog'],'aiops','aiops_notifications_pending{host="$hos
 specs.AIOpsTelemetryMissing.query=['webhook_canary_timestamp_seconds','reconcile_timestamp_seconds','queue_poll_timestamp_seconds','email_canary_timestamp_seconds','email_enabled','incident_oldest_seconds','notifications_pending','notifications_failed']
   .map(name=>`label_replace(absent(aiops_${name}{host="$host"}), "missing_metric", "aiops_${name}", "", "")`).join(' or ');
 
+const miniTunnels:Record<string,string>={'tab1-web':'tab1-tunnel','otter-and-mosey':'otter-tunnel'};
+export function publicTunnelIncident(i:Incident) {
+  return i.alert.source==='alertmanager' && (i.alert.name==='SharedPublicOutage' ||
+    i.alert.name==='PublicEndpointUnavailable' && i.host==='mini' && Object.hasOwn(miniTunnels,i.service));
+}
+export function failedTunnels(i:Incident,rows:any[]) {
+  const failed=rows.filter(r=>Number(r.value[1])===0);
+  if(i.host==='sky')return failed.length>=2?['sky-tunnel']:[];
+  return [...new Set(failed.map(r=>miniTunnels[r.metric.service]).filter(Boolean))];
+}
 export const infrastructureNames=Object.keys(specs);
 export function infrastructureSpec(i:Incident) {
   if(i.alert.source!=='alertmanager' || !['mini','sky'].includes(i.host))return undefined;
   // Explicit infrastructure names only; registered application checks keep their existing policy.
-  return specs[i.alert.name];
+  return publicTunnelIncident(i)?specs.SharedPublicOutage:specs[i.alert.name];
 }
 export function infrastructureOwner(i:Incident) {
   return specs[i.alert.name]?.local ? i.host : i.host==='mini'?'sky':'mini';
 }
 export async function inspectInfrastructure(config:Config,i:Incident) {
-  const spec=specs[i.alert.name];
-  const base=spec.query.replaceAll('$host',i.host);
+  const spec=infrastructureSpec(i)!;
+  const single=i.alert.name==='PublicEndpointUnavailable' && publicTunnelIncident(i);
+  const scope=single?`,service="${i.service}"`:'';
+  const base=single?`probe_success{kind="public",host="${i.host}"${scope}}`:spec.query.replaceAll('$host',i.host);
   const queries:Record<string,{query:string;time?:string}>={current:{query:base},atAlert:{query:base,time:i.alert.startsAt}};
-  if(i.alert.name==='SharedPublicOutage') {
+  if(publicTunnelIncident(i)) {
     queries.freshness={query:`timestamp(${base})`};
-    queries.targets={query:`up{kind="public",host="${i.host}"}`};
-    queries.httpAtAlert={query:`probe_http_status_code{kind="public",host="${i.host}"}`,time:i.alert.startsAt};
-    queries.durationAtAlert={query:`probe_duration_seconds{kind="public",host="${i.host}"}`,time:i.alert.startsAt};
+    queries.targets={query:`up{kind="public",host="${i.host}"${scope}}`};
+    queries.httpAtAlert={query:`probe_http_status_code{kind="public",host="${i.host}"${scope}}`,time:i.alert.startsAt};
+    queries.durationAtAlert={query:`probe_duration_seconds{kind="public",host="${i.host}"${scope}}`,time:i.alert.startsAt};
   }
   if(i.alert.name==='MonitoringNotificationFailures') {
     queries.atAlert.query=base.replace('[2m]','[10m]');
@@ -119,13 +131,13 @@ export async function inspectInfrastructure(config:Config,i:Incident) {
       (recovered?'The affected integration has subsequent successful notification attempts; delivery has resumed.':'Recovery is not yet verified for every affected integration.')+
       ' A webhook failure is not an SMTP failure; successful attempts do not prove device/inbox receipt.';
   }
-  if(i.alert.name==='SharedPublicOutage') {
+  if(publicTunnelIncident(i)) {
     const key=(row:any)=>JSON.stringify([row.metric.service,row.metric.job,row.metric.instance]);
     const current=samples.current,targets=samples.targets,freshness=samples.freshness;
     const expected=new Set([...(samples.atAlert||[]),...(targets||[])].map(key));
-    const registered=config.services.filter(s=>s.host===i.host && s.publicUrl);
+    const registered=config.services.filter(s=>s.host===i.host && s.publicUrl && (!single || s.name===i.service));
     const complete=Boolean(current?.length && targets?.length && freshness?.length &&
-      expected.size>=2 && [...expected].every(k=>current.some((r:any)=>key(r)===k)) &&
+      expected.size>=(single?1:2) && (!single || current.every((r:any)=>r.metric.service===i.service)) && [...expected].every(k=>current.some((r:any)=>key(r)===k)) &&
       registered.every(s=>current.some((r:any)=>r.metric.service===s.name)) &&
       current.every((r:any)=>targets.some((t:any)=>key(t)===key(r) && Number(t.value[1])===1) &&
         freshness.some((f:any)=>key(f)===key(r) && Date.now()/1000-Number(f.value[1])>=0 && Date.now()/1000-Number(f.value[1])<65)));
@@ -136,7 +148,7 @@ export async function inspectInfrastructure(config:Config,i:Incident) {
       `HTTP status at alert start: ${describe(samples.httpAtAlert?.filter((r:any)=>failed.some((f:any)=>key(f)===key(r))))}. Probe duration seconds: ${describe(samples.durationAtAlert?.filter((r:any)=>failed.some((f:any)=>key(f)===key(r))))}. `+
       'A timeout or shared alert does not establish a tunnel fault. No restart is needed when public checks recover; persistent failures require proxy/tunnel and origin investigation.';
   }
-  const summary=i.alert.name==='SharedPublicOutage' ? `Observed ${observedAt}. ${diagnosis.split('HTTP status at alert start:')[0]}Historical HTTP statuses and durations are retained in the incident evidence.` : `Observed ${observedAt}. Current measurements: ${describe(samples.current,i.alert.name==='MonitoringNotificationFailures')}.`;
+  const summary=publicTunnelIncident(i) ? `Observed ${observedAt}. ${diagnosis.split('HTTP status at alert start:')[0]}Historical HTTP statuses and durations are retained in the incident evidence.` : `Observed ${observedAt}. Current measurements: ${describe(samples.current,i.alert.name==='MonitoringNotificationFailures')}.`;
   return {observedAt,samples,healthy,diagnosis,summary,nextStep:spec.next,
     dashboard:spec.family==='host'?'monitoring-host':'monitoring-monitor',family:spec.family};
 }

@@ -83,10 +83,50 @@ def cached_keys():
     return values
 
 
+def provision_ssh():
+    public_keys={}
+    host_keys={}
+    for host,h in HOSTS.items():
+        root=h['home']+'/.local/share/aiops'
+        ssh(host, f"mkdir -p {root}/ssh {root}/runtime && chmod 700 {root} {root}/ssh && "
+            f"test -f {root}/ssh/id_rsa || ssh-keygen -q -t rsa -b 4096 -N '' -f {root}/ssh/id_rsa")
+        public_keys[host]=ssh(host,f'cat {root}/ssh/id_rsa.pub').strip()
+        host_keys[host]=ssh(host,'cat /etc/ssh/ssh_host_rsa_key.pub').strip()
+    for host,h in HOSTS.items():
+        other='sky' if host=='mini' else 'mini'
+        root=h['home']+'/.local/share/aiops'
+        pin=HOSTS[other]['ip']+' '+' '.join(host_keys[other].split()[:2])
+        path=root+'/ssh/known_hosts_rsa'
+        existing=ssh(host,f'test ! -f {path} || cat {path}').strip()
+        if existing and existing!=pin:
+            raise ValueError(f'{host}: peer RSA host key changed, verify independently')
+        if not existing:
+            write(host,path,pin+'\n')
+        forced=f'restrict,command="{h["python"]} {root}/runner.py" '+public_keys[other]
+        code="""import pathlib,sys
+p=pathlib.Path.home()/'.ssh/authorized_keys'
+p.parent.mkdir(mode=0o700,exist_ok=True)
+line=sys.stdin.read().strip()
+old=p.read_text() if p.exists() else ''
+if line not in old.splitlines():
+    with p.open('a') as f: f.write(('\\n' if old and not old.endswith('\\n') else '')+line+'\\n')
+p.chmod(0o600)
+"""
+        ssh(host,'python3 -c '+shlex.quote(code),forced)
+        print(f'{host}: peer key restricted to the AIOps runner; host identity pinned')
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--apply',action='store_true',help='Provision host state and restricted SSH keys')
+    parser.add_argument('--ssh-only',action='store_true',help='With --apply, provision only restricted SSH access')
     args=parser.parse_args()
+    if args.ssh_only:
+        if not args.apply:
+            parser.error('--ssh-only requires --apply')
+        os.umask(0o077)
+        provision_ssh()
+        return
     registry=services()
     (SOURCE/'config').mkdir(exist_ok=True)
     (SOURCE/'config/services.json').write_text(json.dumps(registry,indent=2)+'\n')
@@ -99,14 +139,9 @@ def main():
     openai=cached.get('OPENAI_API_KEY_AIOPS','')
     anthropic=cached.get('ANTHROPIC_API_KEY_AIOPS','')
     policy=json.loads((SOURCE/'config/model-policy.json').read_text())
-    public_keys={}
-    host_keys={}
+    provision_ssh()
     for host,h in HOSTS.items():
         root=h['home']+'/.local/share/aiops'
-        ssh(host, f"mkdir -p {root}/ssh {root}/runtime && chmod 700 {root} {root}/ssh && "
-            f"test -f {root}/ssh/id_ed25519 || ssh-keygen -q -t ed25519 -N '' -f {root}/ssh/id_ed25519")
-        public_keys[host]=ssh(host,f'cat {root}/ssh/id_ed25519.pub').strip()
-        host_keys[host]=ssh(host,'cat /etc/ssh/ssh_host_ed25519_key.pub').strip()
         # Install only the restricted runner outside the source-sync directory.
         write(host,root+'/runner.py',(SOURCE/'runner.py').read_text(),0o700)
         write(host,root+'/runner.json',json.dumps({'cooldownSeconds':900,'services':[s for s in registry if s['host']==host]},indent=2))
@@ -141,22 +176,6 @@ def main():
         write(host,root+'/secrets.env','\n'.join(k+'='+json.dumps(v) for k,v in values.items())+'\n')
         write(host,root+'/webhook-token',values['AIOPS_WEBHOOK_TOKEN'])
         print(f'{host}: private configuration, runtime and credentials provisioned; automatic recovery disabled')
-    for host,h in HOSTS.items():
-        other='sky' if host=='mini' else 'mini'
-        root=h['home']+'/.local/share/aiops'
-        write(host,root+'/ssh/known_hosts',HOSTS[other]['ip']+' '+host_keys[other]+'\n')
-        forced=f'restrict,command="{h["python"]} {root}/runner.py" '+public_keys[other]
-        code="""import pathlib,sys
-p=pathlib.Path.home()/'.ssh/authorized_keys'
-p.parent.mkdir(mode=0o700,exist_ok=True)
-line=sys.stdin.read().strip()
-old=p.read_text() if p.exists() else ''
-if line not in old.splitlines():
-    with p.open('a') as f: f.write(('\\n' if old and not old.endswith('\\n') else '')+line+'\\n')
-p.chmod(0o600)
-"""
-        ssh(host,'python3 -c '+shlex.quote(code),forced)
-        print(f'{host}: peer key restricted to the AIOps runner; host identity pinned')
 
 
 if __name__=='__main__':

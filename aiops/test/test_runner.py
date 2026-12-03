@@ -22,6 +22,28 @@ class RunnerTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_tunnel_guards_and_action_journal(self):
+        for system, name in [('Linux', 'sky-tunnel'), ('Darwin', 'tab1-tunnel'), ('Darwin', 'otter-tunnel')]:
+            req = dict(self.request, service=name, operation='restart_cloudflared', actionId='fixture-'+name)
+            with patch.object(runner.platform, 'system', return_value=system), patch.object(runner, 'command', return_value={'code': 1}), patch.object(runner, 'tunnel_evidence') as inspect, patch.object(runner, 'restart_tunnel', return_value={'code': 0}) as restart:
+                inspect.return_value = {'eligible': False}
+                self.assertFalse(runner.handle(req, self.config)['ok'])
+                restart.assert_not_called()
+                inspect.return_value = {'eligible': True}
+                self.assertTrue(runner.handle(req, self.config)['ok'])
+                self.assertTrue(runner.handle(req, self.config)['ok'])
+                self.assertFalse(runner.handle(dict(req, actionId=req['actionId']+'-new'), self.config)['ok'])
+                restart.assert_called_once_with(name)
+
+    def test_flap_requires_current_route_failure_healthy_origin_and_recent_connector_evidence(self):
+        now = runner.datetime.now(runner.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        logs = '\n'.join(f'{now} INF Lost connection with the edge connIndex={n}' for n in (1, 2))
+        for origin, public, lines, eligible in [(200, 502, logs, True), (500, 502, logs, False),
+                                                (200, 200, logs, False), (200, 502, '', False),
+                                                (200, 502, logs.replace(now, '2020-01-01T00:00:00Z'), False)]:
+            with patch.object(runner, 'probe', side_effect=[{'ok':origin==200,'status':origin},{'ok':public==200,'status':public}]), patch.object(runner, 'command', side_effect=[{'stdout':'{"status":503,"readyConnections":0}'},{'code':0,'stdout':lines}]):
+                self.assertEqual(runner.tunnel_evidence('sky-tunnel')['eligible'], eligible)
+
     def test_probe_drains_streamed_response_and_rejects_truncated_body(self):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         from threading import Thread, Event

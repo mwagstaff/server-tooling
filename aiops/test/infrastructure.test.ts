@@ -161,3 +161,28 @@ for(const [workflow,verification,sourceResolved,expected] of [
  assert.match(rows[0].title,/\] (Resolved|Action required|Approval needed):/);
  assert.doesNotMatch(rows[0].text,/SOURCE CLEARED|source alert cleared/);
 });
+
+for(const [host,service,tunnel] of [['sky','unknown','sky-tunnel'],['mini','tab1-web','tab1-tunnel'],['mini','otter-and-mosey','otter-tunnel']]) {
+ test('confirmed public outage restarts only '+tunnel+' once',async t=>{
+  const shared=host==='sky',name=shared?'SharedPublicOutage':'PublicEndpointUnavailable';
+  const labels=shared?{host,alertname:name}:{host,service,alertname:name};
+  const event={...publicAlert,host,service,name,labels} as Alert;
+  t.mock.method(globalThis,'fetch',async (input:any)=>{
+   const u=new URL(String(input));
+   if(u.host==='alerts')return Response.json([{labels,startsAt:event.startsAt,status:{state:'active'}}]);
+   const q=u.searchParams.get('query')!;
+   const names=shared?['a','b']:[service];
+   return Response.json({status:'success',data:{result:names.map(s=>sample(q.startsWith('timestamp')?Date.now()/1000:q.startsWith('up')?1:0,{service:s,instance:s}))}});
+  });
+  const store=new Store(':memory:');t.after(()=>store.db.close());
+  const calls:string[]=[];
+  const engine=new Engine({...config,host:shared?'mini':'sky',automatic:true},store,async(_,target,op)=>{
+   assert.equal(target.host,host);assert.equal(target.name,tunnel);calls.push(op);
+   return op==='inspect_tunnel'?{eligible:true}:{ok:true};
+  });
+  const i=store.ingest(event).incident;
+  await engine.investigate(i);await engine.tick();
+  assert.deepEqual(calls,['inspect_tunnel','restart_cloudflared']);
+  assert.equal(store.get(i.id)!.attempts,1);assert.equal(store.get(i.id)!.status,'needs_review');
+ });
+}

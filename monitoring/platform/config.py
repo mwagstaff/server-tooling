@@ -172,6 +172,11 @@ def render(root, monitor, target, target_ip, monitor_ip, services, watchdog=Fals
         scrape('runtime-' + name, 'runtime', name, endpoint, '/runtime/' + name)
         if service.get('metrics_path'):
             scrape('app-' + name, 'app', name, endpoint, '/app/' + name)
+    public_services = list(services)
+    if target == 'mini':
+        public_services.append({'name': 'tab1-web', 'public_url': 'https://tab1.net/healthcheck'})
+    for service in public_services:
+        name = service['name']
         if service.get('public_url'):
             jobs.append({'job_name': 'public-' + name, 'metrics_path': '/probe', 'params': {'module': ['http_2xx']},
                          'static_configs': [{'targets': [service['public_url']], 'labels': {'host': target, 'service': name, 'kind': 'public'}}],

@@ -35,7 +35,7 @@ export function enqueueSummary(config: Config, store: Store, i: Incident) {
   const current = store.get(i.id) || i;
   const updater=current.runbook?.id==='ollama-updater';
   i=current; // Titles and bodies must use the same latest persisted incident.
-  const publicRecovered=current.alert.name==='SharedPublicOutage' && current.status==='healthy' &&
+  const publicRecovered=current.runbook?.id==='shared-public-outage' && current.status==='healthy' &&
     current.verification?.healthy===true && current.verification?.alertFiring===false;
   const healthRecovered=(current.alert.name==='ServiceHealthFailing' || updater) && current.status==='healthy' &&
     current.verification?.healthy===true && current.verification?.alertFiring===false;

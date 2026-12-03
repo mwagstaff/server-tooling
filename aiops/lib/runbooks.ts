@@ -1,3 +1,4 @@
+import {publicTunnelIncident} from './infrastructure.ts';
 import type {Incident} from './types.ts';
 export type Runbook={id:string;version:number;title:string;steps:string[];allowedActions:string[];recovery:string;escalation:string};
 const book=(id:string,title:string,steps:string[],recovery:string,escalation:string,allowedActions=['none'],version=1):Runbook=>({id,version,title,steps,allowedActions,recovery,escalation});
@@ -6,8 +7,8 @@ export const runbooks = {
     'Compare incident-time public failures, HTTP status and duration with current probes.',
     'Verify every registered and observed public target, successful collection and fresh samples.',
     'Recheck recent incidents once per minute; close only after public checks pass and the source alert clears.',
-    'Persistent failures require proxy/tunnel, network and local-origin evidence. Shared infrastructure restarts require approval.'
-  ],'Fresh complete public probes pass and source alert clears.','Missing telemetry or persistent failures require review.'),
+    'For an active outage, check the affected connector for recent edge disconnects, healthy origin and a failing public route. Attempt one cloudflared restart per affected connector.'
+  ],'Fresh complete public probes pass and source alert clears.','Missing telemetry or persistent failures require review.',['none','restart_cloudflared'],2),
   notifications:book('notification-delivery','Notification delivery failures',[
     'Identify the failing integration and reason, and correlate Alertmanager logs with the incident window.',
     'Check rejected intake records and reconciliation alerts on the same host before assuming an SMTP failure.',
@@ -81,7 +82,7 @@ export const runbooks = {
 export function selectRunbook(i:Incident):Runbook {
   const n=i.alert.name;
   if(i.service==='kidsplorers-events-worker' && ['OllamaUpdateOverdue','OllamaUpdaterUnhealthy','OllamaUpdaterTelemetryMissing'].includes(n))return runbooks.updater;
-  if(n==='SharedPublicOutage')return runbooks.publicOutage;
+  if(publicTunnelIncident(i))return runbooks.publicOutage;
   if(n==='MonitoringNotificationFailures'||n==='AIOpsNotificationFailures')return runbooks.notifications;
   if(n==='AIOpsReconciliationStalled')return runbooks.reconciliation;
   if(n.startsWith('TopScoresBSDUpstream'))return runbooks.bsd;

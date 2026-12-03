@@ -231,6 +231,15 @@ d aiops sky -b --no-tail
 zsh deploy/node_project.zsh aiops sky -b --full --no-tail
 ```
 
+For SSH changes alone, run `python3 aiops/provision.py --apply --ssh-only`.
+This leaves service configuration and peer tokens untouched. Provision before
+deploying the responder. Each host creates its own RSA-4096 key under
+`ssh/id_rsa`. The opposite host authorises only the restricted runner.
+The client requires RSA SHA-2 signatures and the hybrid SNTRUP exchange supported
+by both hosts. It checks the dedicated `ssh/known_hosts_rsa` pin. Verify changed
+host fingerprints independently before updating a pin. Run `node verify.ts`
+on both hosts after deployment. Legacy keys and pins remain available for rollback.
+
 Routine application updates:
 
 ```sh
@@ -631,7 +640,7 @@ Mini uses the [transactional Ollama updater](../ollama/README.md). The events-wo
 
 ### Shared public outage recovery verification
 
-SharedPublicOutage uses the read-only shared-public-outage runbook. It retains
+SharedPublicOutage uses the shared-public-outage runbook. It retains
 incident-time HTTP status/duration and verifies current probe success against
 registered and observed targets, scrape availability and samples younger than
 65 seconds. Missing coverage remains unknown. Recent review incidents are
@@ -639,7 +648,15 @@ rechecked at most once per minute while normal queued investigations take priori
 After all checks pass and Alertmanager clears the source, the incident closes
 as healthy and emits one verified-health summary, even if a source-cleared
 summary was already sent. Pause, maintenance and the stale-alert horizon apply.
-No model calls or infrastructure restart permissions are added.
+With automatic recovery enabled, the owner can request one cloudflared restart
+per affected connector per incident. Sky requires two failing public probes.
+Mini checks Otter & Mosey and Tab1 separately, including single-endpoint alerts.
+The target checks its fixed local origin, public health URL and connector readiness,
+and requires recent edge losses with zero connections or repeated registration of
+the same connection slot within ten minutes. The runner repeats the evidence
+check under its action lock and enforces its persisted cooldown. Sky uses its
+systemd unit. Mini signals the affected user-owned KeepAlive launchd process.
+Public probe recovery and source clearance verify the outcome.
 
 ### Notification status wording
 

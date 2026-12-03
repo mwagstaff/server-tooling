@@ -816,11 +816,11 @@
       "input_series": [
         {
           "series": "bins_cache_requests_total{service=\"bromley-bins\",kind=\"app\",host=\"sky\",cache=\"collections\",result=\"error\"}",
-          "values": "0 1x30 1+1x35 36x35"
+          "values": "0 1x30 1+1x100 101x35"
         },
         {
           "series": "bins_cache_requests_total{service=\"bromley-bins\",kind=\"app\",host=\"sky\",cache=\"collections\",result=\"miss\"}",
-          "values": "0x105"
+          "values": "0x170"
         }
       ],
       "promql_expr_test": [
@@ -836,7 +836,7 @@
         },
         {
           "expr": "count(ALERTS{alertname=\"BromleyCalendarFetchFailures\",alertstate=\"firing\",host=\"sky\",service=\"bromley-bins\"}) or vector(0)",
-          "eval_time": "52m",
+          "eval_time": "125m",
           "exp_samples": [
             {
               "labels": "{}",
@@ -846,7 +846,7 @@
         },
         {
           "expr": "count(ALERTS{alertname=\"BromleyCalendarFetchFailures\",alertstate=\"firing\",host=\"sky\",service=\"bromley-bins\"}) or vector(0)",
-          "eval_time": "70m",
+          "eval_time": "127m",
           "exp_samples": [
             {
               "labels": "{}",
@@ -856,7 +856,7 @@
         },
         {
           "expr": "count(ALERTS{alertname=\"BromleyCalendarFetchFailures\",alertstate=\"firing\",host=\"sky\",service=\"bromley-bins\"}) or vector(0)",
-          "eval_time": "85m",
+          "eval_time": "145m",
           "exp_samples": [
             {
               "labels": "{}",

@@ -46,8 +46,8 @@ def application_rules(services, host, alert):
     bad = f'sum(increase({failed}[30m]))'
     add('bromley-bins', 'BromleyCalendarFetchFailures',
         f'({bad} >= 5) and ({bad} / clamp_min(sum(increase({lookups}[30m])), 1) >= 0.5) '
-        f'and (sum(increase({failed}[10m])) > 0)', '30m',
-        'Property calendar refresh failures have persisted for 30 minutes. Check council responses and stale cache use on Sky')
+        f'and (sum(increase({failed}[10m])) > 0)', '90m',
+        'Property calendar refresh failures have persisted for 90 minutes. Check council responses and stale cache use on Sky')
     missing = [f'(up{{{bins}}} == 1 unless on(service,host) {stamp}{{{bins},feed="{f}"}})'
                for f in ('collections', 'holidays')]
     missing += [f'(up{{{bins}}} == 1 unless on(service,host) bins_cache_requests_total{{{bins},cache="collections",result="{r}"}})'

@@ -32,7 +32,7 @@ export type Decision = {diagnosis: string; action: Action; reason: string; confi
 export type Incident = {
   id: string; key: string; host: string; service: string; status: string;
   created: string; updated: string; alert: Alert; diagnosis: string;
-  action?: Action; approvalExpires?: string; spent: number; attempts: number;
+  action?: Action | 'restart_cloudflared'; approvalExpires?: string; spent: number; attempts: number;
   runbook?: {id:string;version:number}; related?: {id:string;name:string;url:string}[];
   evidence?: any; verification?: any; resolvedAt?: string;
 };

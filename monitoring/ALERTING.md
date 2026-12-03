@@ -22,7 +22,7 @@ Host-level alerts without a registered service receive manual triage.
 
 Adding detection does not grant recovery permission. Existing policy allows
 automatic recovery for the Top Scores pilot and the bounded Ollama updater
-overdue-patch procedure (`update_ollama`) only; other actions require approval. Review the generated policy explicitly, especially for new names
+overdue-patch procedure (`update_ollama`), and the verified Cloudflare Tunnel flap response (`restart_cloudflared`); other actions require approval. Review the generated policy explicitly, especially for new names
 beginning `top-scores-`, which the current generator treats as pilot services.
 
 ## Source of truth

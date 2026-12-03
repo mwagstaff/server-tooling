@@ -2,17 +2,25 @@ import {spawn} from 'node:child_process';
 import type {Config, Service} from './types.ts';
 import {redact} from './security.ts';
 
+export function peerArgs(stateDir:string,destination:string) {
+  // Remote identity has a forced command: client cannot select a shell command.
+  return ['-F','/dev/null','-o',`IdentityFile=${stateDir}/ssh/id_rsa`,
+    '-o','KexAlgorithms=sntrup761x25519-sha512@openssh.com',
+    '-o','HostKeyAlgorithms=rsa-sha2-512,rsa-sha2-256',
+    '-o','PubkeyAcceptedAlgorithms=rsa-sha2-512,rsa-sha2-256',
+    '-o','GlobalKnownHostsFile=/dev/null','-o','UpdateHostKeys=no',
+    '-o','IdentityAgent=none','-o','IdentitiesOnly=yes','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
+    '-o',`UserKnownHostsFile=${stateDir}/ssh/known_hosts_rsa`,
+    '-o','ConnectTimeout=8','-o','ServerAliveInterval=10','-o','ServerAliveCountMax=2',
+    destination];
+}
+
 export function runTarget(config: Config, service: Service | {host:string;name:string}, operation: string, extra: object = {}): Promise<any> {
   const target = config.ssh[service.host];
   if (!target) throw new Error('Host is not registered');
   const local = service.host === config.host;
   const command = local ? 'python3' : 'ssh';
-  // Remote identity has a forced command: client cannot select a shell command.
-  const args = local ? [target.runner] : ['-i',`${config.stateDir}/ssh/id_ed25519`,
-    '-o','IdentitiesOnly=yes','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
-    '-o',`UserKnownHostsFile=${config.stateDir}/ssh/known_hosts`,
-    '-o','ConnectTimeout=8','-o','ServerAliveInterval=10','-o','ServerAliveCountMax=2',
-    target.destination];
+  const args = local ? [target.runner] : peerArgs(config.stateDir,target.destination);
   return new Promise((resolve,reject) => {
     const child = spawn(command,args,{stdio:['pipe','pipe','pipe']});
     let out = '', error = '', exceeded = false;
