@@ -5,6 +5,117 @@
   "evaluation_interval": "15s",
   "tests": [
     {
+      "name": "Confirmed updates warn at 90 minutes and clear on recovery",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "monitoring_fpl_updating{host=\"sky\",service=\"top-scores-web\"}",
+          "values": "1x91 0x3"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "89m",
+          "alertname": "FplMaintenanceProlonged",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "90m",
+          "alertname": "FplMaintenanceProlonged",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "host": "sky",
+                "service": "top-scores-web",
+                "severity": "warning"
+              },
+              "exp_annotations": {
+                "summary": "FPL has reported maintenance for 90 minutes. Check upstream availability and cached scores.",
+                "description": "Check the public FPL update message. A Top Scores restart cannot clear upstream maintenance.",
+                "runbook_url": "https://github.com/mwagstaff/server-tooling/tree/main/monitoring/platform#alerts"
+              }
+            }
+          ]
+        },
+        {
+          "eval_time": "93m",
+          "alertname": "FplMaintenanceProlonged",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "Maintenance plus 0 unexpected errors per minute",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "monitoring_http_request_duration_seconds_count{host=\"sky\",service=\"top-scores-web\"}",
+          "values": "0+200x20"
+        },
+        {
+          "series": "monitoring_http_requests_total{host=\"sky\",service=\"top-scores-web\",status=\"503\"}",
+          "values": "0+100x20"
+        },
+        {
+          "series": "monitoring_fpl_maintenance_responses_total{host=\"sky\",service=\"top-scores-web\"}",
+          "values": "0+100x20"
+        },
+        {
+          "series": "monitoring_http_unexpected_5xx_total{host=\"sky\",service=\"top-scores-web\"}",
+          "values": "0+0x20"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "15m",
+          "alertname": "HttpErrors",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "Maintenance plus 6 unexpected errors per minute",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "monitoring_http_request_duration_seconds_count{host=\"sky\",service=\"top-scores-web\"}",
+          "values": "0+200x20"
+        },
+        {
+          "series": "monitoring_http_requests_total{host=\"sky\",service=\"top-scores-web\",status=\"503\"}",
+          "values": "0+106x20"
+        },
+        {
+          "series": "monitoring_fpl_maintenance_responses_total{host=\"sky\",service=\"top-scores-web\"}",
+          "values": "0+100x20"
+        },
+        {
+          "series": "monitoring_http_unexpected_5xx_total{host=\"sky\",service=\"top-scores-web\"}",
+          "values": "0+6x20"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "15m",
+          "alertname": "HttpErrors",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "host": "sky",
+                "service": "top-scores-web",
+                "severity": "critical"
+              },
+              "exp_annotations": {
+                "summary": "top-scores-web HTTP 5xx responses exceed 5% (6%)",
+                "description": "sky / top-scores-web: 0.06",
+                "runbook_url": "https://github.com/mwagstaff/server-tooling/tree/main/monitoring/platform#alerts"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "PlannerTimetableUpdateFailed detects failure",
       "interval": "1m",
       "input_series": [

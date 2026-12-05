@@ -133,6 +133,23 @@ app-specific rules; they do not automatically enable dependency alerting.
 
 ## Alerts
 
+### Top Scores and FPL maintenance
+
+Sky's API and website recognise explicit FPL update messages. Each checks
+recovery every 90 seconds while affected. Only a completed 503 marked by the
+application as confirmed maintenance is excluded from the actionable error
+ratio. Raw status counts, the raw 5xx ratio and the 100-request traffic guard
+remain intact. Other errors still page. Older runtimes use the raw ratio.
+
+Mini sends one warning, `FplMaintenanceProlonged` on `sky/top-scores-web`,
+after either process reports continuous maintenance for 90 minutes. Inspect
+`monitoring_fpl_updating` by service, the public FPL response and Sky request
+logs with `reason=fpl_updating`. Compare `monitoring:http_actionable_5xx_ratio5m`
+with `monitoring:http_5xx_ratio5m`. No restart is indicated for upstream
+maintenance. Verify the gauges return to zero, scores refresh and the warning
+clears. If FPL is healthy, investigate the affected endpoint and probe before
+taking action. A process restart loses its in-memory update state.
+
 - Critical: shared public outage for 45 seconds (at least two services),
   individual public endpoint down for 2 minutes, runtime/host metrics unavailable
   for 3 minutes, repeated restarts, >5% HTTP errors with >=100 requests in the

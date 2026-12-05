@@ -42,6 +42,8 @@ if (isMainThread && process.env.MONITORING_ENTRY &&
     console.error('Monitoring restart accounting unavailable; using process-start fallback');
   }
   const requests = new Map();
+  const fplUpdating = Symbol.for('top-scores.fplUpdating');
+  let expectedUpdates = 0, unexpected5xx = 0;
   const durations = buckets.map(() => 0);
   let count = 0, sum = 0, active = 0, gcCount = 0, gcSeconds = 0;
   const delay = monitorEventLoopDelay({ resolution: 20 });
@@ -70,10 +72,14 @@ if (isMainThread && process.env.MONITORING_ENTRY &&
           active--;
           const seconds = (performance.now() - start) / 1000;
           const status = res.writableFinished ? String(res.statusCode) : 'aborted';
+          const expected = status === '503' && typeof globalThis[fplUpdating] === 'function' &&
+            res.getHeader('X-FPL-Maintenance') === 'confirmed';
+          if (expected) expectedUpdates++;
+          else if (status.startsWith('5')) unexpected5xx++;
           // No headers, bodies, query strings or client addresses enter request logs.
           const route = pathname.slice(0,512).replace(/[A-Za-z0-9._%+-]+(?:@|%40)[A-Za-z0-9.%+-]+/gi,'[redacted]');
           console.log(JSON.stringify({ts:new Date().toISOString(),event:'http_request',level:status==='aborted'?'warn':res.statusCode>=500?'error':'info',
-            request_id:requestId,method:req.method,path:route,status,duration_ms:Math.round(seconds*1000),
+            request_id:requestId,method:req.method,path:route,status,...(expected ? {reason:'fpl_updating'} : {}),duration_ms:Math.round(seconds*1000),
             monitoring:req.headers['user-agent']==='ServerToolingMonitoring/1.0'}));
           requests.set(status, (requests.get(status) || 0) + 1);
           count++; sum += seconds;
@@ -104,6 +110,11 @@ if (isMainThread && process.env.MONITORING_ENTRY &&
     metric('gc_duration_seconds_total', 'counter', gcSeconds);
     metric('gc_runs_total', 'counter', gcCount);
     metric('http_requests_in_flight', 'gauge', active);
+    if (typeof globalThis[fplUpdating] === 'function') {
+      metric('fpl_updating', 'gauge', globalThis[fplUpdating]() ? 1 : 0);
+      metric('fpl_maintenance_responses_total', 'counter', expectedUpdates);
+      metric('http_unexpected_5xx_total', 'counter', unexpected5xx);
+    }
     lines.push('# TYPE monitoring_http_requests_total counter');
     for (const [status, value] of requests) lines.push(`monitoring_http_requests_total{status="${status}"} ${value}`);
     lines.push('# TYPE monitoring_http_request_duration_seconds histogram');

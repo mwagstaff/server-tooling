@@ -38,7 +38,7 @@ def make_rules(services, target, aiops=False, monitor=None, logging=False):
         alert('HeapPressure', 'monitoring:heap_ratio > 0.85', '10m', '{{ $labels.service }} heap usage above 85% of limit'),
         alert('HeapCritical', 'monitoring:heap_ratio > 0.95', '3m', '{{ $labels.service }} heap usage above 95% of limit', 'critical'),
         alert('RestartLoop', '(monitoring_unplanned_restarts_15m >= 3) or ((changes(monitoring_process_start_time_seconds[15m]) >= 3) unless monitoring_unplanned_restarts_15m)', '0m', '{{ $labels.service }} restarted unexpectedly at least 3 times in 15 minutes', 'critical'),
-        alert('HttpErrors', 'monitoring:http_5xx_ratio5m > 0.05 and on(host,service) monitoring:http_requests5m >= 100', '5m', '{{ $labels.service }} HTTP 5xx responses exceed 5% ({{ $value | humanizePercentage }})', 'critical'),
+        alert('HttpErrors', 'monitoring:http_actionable_5xx_ratio5m > 0.05 and on(host,service) monitoring:http_requests5m >= 100', '5m', '{{ $labels.service }} HTTP 5xx responses exceed 5% ({{ $value | humanizePercentage }})', 'critical'),
         alert('HttpAbortedRequests', 'monitoring:http_abort_ratio5m > 0.05 and on(host,service) monitoring:http_requests5m >= 100', '5m', '{{ $labels.service }} incomplete responses exceed 5% ({{ $value | humanizePercentage }}); inspect client/proxy cancellations'),
         alert('CertificateExpiring', 'probe_ssl_earliest_cert_expiry - time() < 14 * 86400', '30m', '{{ $labels.service }} certificate expires within 14 days'),
         alert('MonitoringRuleFailures', 'increase(prometheus_rule_evaluation_failures_total[2m]) > 0', '5m', 'Monitoring rule evaluations failing', 'critical'),
@@ -104,6 +104,13 @@ def make_rules(services, target, aiops=False, monitor=None, logging=False):
     ]
     for label, status in [('5xx', '5..'), ('abort', 'aborted')]:
         records.append((f'monitoring:http_{label}_ratio5m', '(sum by(host,service) (rate(monitoring_http_requests_total{status=~"' + status + '"}[5m])) or on(host,service) (0 * sum by(host,service) (rate(monitoring_http_request_duration_seconds_count[5m])))) / sum by(host,service) (rate(monitoring_http_request_duration_seconds_count[5m]))'))
+    # Keep raw ratios for dashboards. Exclude confirmed updates from both sides
+    # so maintenance traffic cannot dilute concurrent failures. Older runtimes
+    # continue to use their full 5xx ratio.
+    records.append(('monitoring:http_actionable_5xx_ratio5m',
+        '(sum by(host,service) (increase(monitoring_http_unexpected_5xx_total[5m])) / '
+        'clamp_min(monitoring:http_requests5m - sum by(host,service) (increase(monitoring_fpl_maintenance_responses_total[5m])), 1)) '
+        'or on(host,service) monitoring:http_5xx_ratio5m'))
     for quantile in [90, 95, 99]:
         records.append((f'monitoring:http_p{quantile}_seconds', f'histogram_quantile({quantile / 100}, sum by(host,service,le) (rate(monitoring_http_request_duration_seconds_bucket[5m])))'))
     result = {'groups': [{'name': 'monitoring-recordings', 'rules': [dict(record=k, expr=v) for k, v in records]},

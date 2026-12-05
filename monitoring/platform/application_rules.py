@@ -18,6 +18,14 @@ def application_rules(services, host, alert):
             rule['labels'].update(service=service, host=host)
             rules.append(rule)
 
+    # Both processes independently recheck FPL. Send a single incident to Mini.
+    add('top-scores-web', 'FplMaintenanceProlonged',
+        'max by(host) (monitoring_fpl_updating{host="sky",service=~"top-scores|top-scores-web"}) == 1',
+        '90m', 'FPL has reported maintenance for 90 minutes. Check upstream availability and cached scores.')
+
+    if 'top-scores-web' in names:
+        rules[-1]['annotations']['description'] = 'Check the public FPL update message. A Top Scores restart cannot clear upstream maintenance.'
+
     worker = 'service="kidsplorers-events-worker"'
     for name, expr, summary in [
         ('OllamaUpdateOverdue', f'aiops_ollama_update_overdue{{{worker}}} == 1', 'Ollama updater: patch maintenance overdue; worker ingestion health is checked separately'),

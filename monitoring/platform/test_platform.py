@@ -232,7 +232,12 @@ class PlatformTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             entry = Path(directory) / 'server.cjs'
             app_port, metrics_port = free_port(), free_port()
-            entry.write_text("const h=require('http'); h.createServer((q,s)=>{s.statusCode=q.url==='/error'?503:200;s.end('ok')}).listen(Number(process.env.PORT),'127.0.0.1');")
+            entry.write_text("""globalThis[Symbol.for('top-scores.fplUpdating')] = () => true;
+              require('http').createServer((q,s)=>{
+                if(q.url==='/update') s.setHeader('X-FPL-Maintenance','confirmed');
+                s.statusCode=['/update','/error'].includes(q.url)?503:200;
+                s.end('ok');
+              }).listen(Number(process.env.PORT),'127.0.0.1');""")
             env = dict(os.environ, PORT=str(app_port), MONITORING_ENTRY=str(entry), MONITORING_PORT=str(metrics_port))
             runtime = Path(directory) / 'runtime.cjs'
             runtime.write_bytes(Path(__file__).with_name('runtime.cjs').read_bytes())
@@ -254,10 +259,15 @@ class PlatformTests(unittest.TestCase):
                 get(f'http://127.0.0.1:{app_port}/healthcheck')
                 with self.assertRaises(urllib.error.HTTPError):
                     get(f'http://127.0.0.1:{app_port}/error')
+                with self.assertRaises(urllib.error.HTTPError):
+                    get(f'http://127.0.0.1:{app_port}/update')
                 after = get(metrics_url)
+                self.assertIn('monitoring_fpl_updating 1', after)
+                self.assertIn('monitoring_fpl_maintenance_responses_total 1', after)
+                self.assertIn('monitoring_http_unexpected_5xx_total 1', after)
                 self.assertIn('monitoring_http_requests_total{status="200"} 1', after)
-                self.assertIn('monitoring_http_requests_total{status="503"} 1', after)
-                self.assertIn('monitoring_http_request_duration_seconds_count 2\n', after)
+                self.assertIn('monitoring_http_requests_total{status="503"} 2', after)
+                self.assertIn('monitoring_http_request_duration_seconds_count 3\n', after)
                 start = lambda text: next(line for line in text.splitlines() if line.startswith('monitoring_process_start_time_seconds '))
                 self.assertEqual(start(before), start(after))
                 self.assertIn('monitoring_heap_limit_bytes ', after)
@@ -269,7 +279,8 @@ class PlatformTests(unittest.TestCase):
                 output = process.stdout.read().decode()
                 process.stdout.close()
                 records = [json.loads(line) for line in output.splitlines() if line.startswith('{')]
-                self.assertEqual(len(records), 2)
+                self.assertEqual(len(records), 3)
+                self.assertEqual(records[2]["reason"], "fpl_updating")
                 self.assertEqual(records[0]['request_id'], '12345678-1234-1234-1234-123456789abc')
                 self.assertEqual(records[0]['path'], '/ok')
                 self.assertEqual(records[1]['level'], 'error')
