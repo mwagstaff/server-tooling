@@ -262,13 +262,28 @@ write_metrics() {
 # step (such as finding no backup) would carry on to the next.
 TEST_DIR="$ROOT/.restore-test"
 with_lock() {
-  local lock="$ROOT/.lock" rc=0
+  local lock="$ROOT/.lock" rc=0 pid="" i
   mkdir -p "$ROOT"
   mkdir "$lock" 2>/dev/null || die "another backup, restore or restore test is running (remove $lock if not)"
+  if [[ -s "$TEST_DIR/mongod.pid" ]] && kill -0 "$(<"$TEST_DIR/mongod.pid")" 2>/dev/null; then
+    rmdir "$lock"
+    die "the previous restore-test Mongo is still running"
+  fi
   zsh "$SCRIPT" __locked "$@" || rc=$?
   if [[ -d "$TEST_DIR" ]]; then
+    # shutdownServer can disconnect before WiredTiger finishes writing its journal.
+    [[ ! -s "$TEST_DIR/mongod.pid" ]] || pid=$(<"$TEST_DIR/mongod.pid")
     mongosh --quiet --norc "mongodb://127.0.0.1:$TEST_PORT/admin" --eval 'db.shutdownServer()' >/dev/null 2>&1 || true
-    rm -rf "$TEST_DIR"
+    for (( i=0; i<300; i++ )); do
+      [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+      print -u2 "Restore-test Mongo did not stop; retaining its files"
+      rc=1
+    else
+      rm -rf "$TEST_DIR" || rc=1
+    fi
   fi
   rmdir "$lock"
   return $rc
@@ -297,7 +312,7 @@ cmd_test_restore() {
   # files, and Mongo aborts with "Too many open files" once a few databases
   # with many collections and indexes are loaded.
   ulimit -n 10240
-  "$TEST_MONGOD" --dbpath "$tmp" --port "$TEST_PORT" --bind_ip 127.0.0.1 --logpath "$tmp/mongod.log" --fork >/dev/null
+  "$TEST_MONGOD" --dbpath "$tmp" --port "$TEST_PORT" --bind_ip 127.0.0.1 --logpath "$tmp/mongod.log" --pidfilepath "$tmp/mongod.pid" --fork >/dev/null
   for db in "$ROOT"/*(N/:t); do
     file=$(backups_of "$db" | grep -v -- '--before-restore' | head -1)
     [[ -n "$file" ]] || continue
