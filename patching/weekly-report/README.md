@@ -13,6 +13,23 @@ upgrade commands. It installs systemd drop-ins, so rerunning `patch_sky_host.zsh
 does not remove reporting. It does **not** run upgrades or restart cloudflared.
 Existing files are backed up under `/var/backups/server-tooling/`.
 
+## Daily security metrics
+
+On Ubuntu, the installer adds a non-blocking reporting hook after
+`apt-daily-upgrade.service`. Healthcheck reads the resulting
+`/var/lib/server-tooling/metrics/security_updates.prom`. The timestamp comes
+from the unattended-upgrades completion log. The patch count covers upgraded
+packages whose installed version is in a security archive, not individual CVEs.
+Missing origin information gives a count of -1 and a support flag of 0.
+Pending packages and reboot status reflect the time of collection.
+
+For a missing file, check `journalctl -u apt-daily-upgrade.service` and
+`/var/log/unattended-upgrades/unattended-upgrades.log`. To republish from
+the latest completed run without installing anything, run
+`sudo /usr/bin/python3 /usr/local/lib/server-tooling/security_metrics.py`.
+The collector needs Ubuntu's system Python with python3-apt. An incomplete
+log session leaves the previous file untouched.
+
 ## Reports
 
 Reports go from `alerts@skynolimit.dev` to the alert intake at

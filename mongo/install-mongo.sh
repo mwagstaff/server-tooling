@@ -123,6 +123,7 @@ if [ "${CONTAINER_EXISTS}" -eq 0 ]; then
   sudo docker run -d \
     --name "${MONGO_CONTAINER}" \
     --restart unless-stopped \
+    --log-driver json-file --log-opt max-size=25m --log-opt max-file=4 \
     --network host \
     -v "${MONGO_DATA_DIR}:/data/db" \
     -v "${MONGO_CONF}:/etc/mongod.conf:ro" \

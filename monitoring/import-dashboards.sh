@@ -38,7 +38,7 @@ FOLDER_TITLE="${FOLDER_TITLE:-$PROJECT_NAME}"
 PROM_DS_NAME="${PROM_DS_NAME:-${PROJECT_SLUG}-prometheus}"
 PROM_DS_UID="$(to_grafana_uid "${PROM_DS_UID:-${PROJECT_SLUG}-prometheus}")"
 # Datasource URL is resolved by Grafana (running in Docker), not by the host shell.
-PROM_DS_URL="${PROM_DS_URL:-http://prometheus:9090}"
+PROM_DS_URL="${PROM_DS_URL:-}"
 
 PROM_CONFIG_HOST="${PROM_CONFIG_HOST:-${DEPLOY_HOST:-}}"
 PROM_CONFIG_FILE="${PROM_CONFIG_FILE:-/etc/prometheus/prometheus.yml}"
@@ -131,7 +131,7 @@ ensure_prometheus_datasource() {
   local ds_url response existing_id existing_type
   local existing_uid existing_name existing_url create_payload created_id update_payload
 
-  ds_url="$PROM_DS_URL"
+  ds_url="${PROM_DS_URL:-http://prometheus:9090}"
 
   # Prefer lookup by UID to avoid colliding with generic names like "Prometheus".
   response="$(grafana_curl \
@@ -158,6 +158,11 @@ ensure_prometheus_datasource() {
     # Align import behavior with the datasource that actually exists.
     if [[ -n "$existing_uid" ]]; then
       PROM_DS_UID="$existing_uid"
+    fi
+    # Preserve the managed proxy URL, Viewer header and GET method on redeploy.
+    if [[ -z "$PROM_DS_URL" && "$existing_url" == */api/datasources/proxy/uid/monitoring-prometheus ]]; then
+      echo "Using managed monitoring data source $PROM_DS_UID"
+      return
     fi
     if [[ "$existing_url" == "$ds_url" && "$existing_name" == "$PROM_DS_NAME" ]]; then
       echo "Using existing Prometheus data source \"$PROM_DS_NAME\" (uid=$PROM_DS_UID, url=$existing_url)"
@@ -372,7 +377,12 @@ inject_datasource_in_dashboard() {
     ' \
     "$file" > "$temp_file"
 
-  mv "$temp_file" "$file"
+  case "$PROM_DS_UID" in
+    train-track-api-prometheus|tube-track-api-prometheus|healthcheck-prometheus|bikespot-london-prometheus)
+      jq --arg ds_uid "$PROM_DS_UID" -f "$SCRIPT_DIR/sky-dashboard.jq" "$temp_file" > "$file"
+      rm -f "$temp_file" ;;
+    *) mv "$temp_file" "$file" ;;
+  esac
 }
 
 import_dashboard_file() {
@@ -463,6 +473,8 @@ delete_dashboards_missing_locally() {
 
   echo "Stale dashboard check complete"
 }
+
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return 0; fi
 
 if [[ ! -d "$DASHBOARD_DIR" ]]; then
   echo "Dashboard directory not found: $DASHBOARD_DIR" >&2

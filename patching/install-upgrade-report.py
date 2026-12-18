@@ -50,7 +50,7 @@ def main():
             ssh(args.host, ['python3', '-c',
                 'import os,sys; os.umask(0o077); open(sys.argv[1],"w").write(sys.stdin.read())',
                 remote + '/smtp-password'], input=secret_value, text=True)
-        for name in ['events.py', 'report.py', 'email_format.py']:
+        for name in ['events.py', 'report.py', 'email_format.py', 'security_metrics.py']:
             run(['scp', '-q', source / name, args.host + ':' + remote + '/' + name])
         code = '''import datetime,json,pathlib,pwd,shutil,subprocess,sys
 staged,home,email,sender,hostname,units=sys.argv[1:]
@@ -68,7 +68,7 @@ def put(path,text,mode=0o644):
  if p.exists():
   saved=backup/str(p).lstrip('/'); saved.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(p,saved)
  temp=p.with_suffix(p.suffix+'.new'); temp.write_text(text); temp.chmod(mode); temp.replace(p)
-for name in ['events.py','report.py','email_format.py']:
+for name in ['events.py','report.py','email_format.py','security_metrics.py']:
  put(root/name,(pathlib.Path(staged)/name).read_text(),0o755)
 config_dir.mkdir(mode=0o700,exist_ok=True)
 put(config_dir/'weekly-upgrade.smtp-password',secret.read_text(),0o600)
@@ -81,6 +81,9 @@ config={'host':hostname,'system_units':system_units,'to':email,'from':sender,'sm
 put(config_dir/'weekly-upgrade.json',json.dumps(config,indent=2)+'\\n',0o600)
 events=pathlib.Path('/var/lib/server-tooling');events.mkdir(exist_ok=True);events.chmod(0o755)
 reports=events/'weekly-upgrade';reports.mkdir(exist_ok=True);reports.chmod(0o700)
+if subprocess.run(['systemctl','cat','apt-daily-upgrade.service'],stdout=subprocess.DEVNULL).returncode==0:
+ put('/etc/systemd/system/apt-daily-upgrade.service.d/50-security-metrics.conf',
+  '[Service]\\nExecStartPost=-/usr/bin/python3 /usr/local/lib/server-tooling/security_metrics.py\\n')
 if has_tunnel: put('/etc/systemd/system/cloudflared.service.d/50-server-tooling.conf',
  '[Service]\\n# Preserve the default 30s graceful drain; bound a hung shutdown.\\nTimeoutStopSec=40s\\n'
  'ExecStartPost=-/usr/bin/python3 /usr/local/lib/server-tooling/events.py tunnel-start "Cloudflare Tunnel service started"\\n'

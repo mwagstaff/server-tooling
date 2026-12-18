@@ -1,0 +1,11 @@
+/home/mwagstaff/dev/top-scores/top-scores*.log /home/mwagstaff/dev/top-scores-web/top-scores-web*.log /home/mwagstaff/dev/kidsplorers/kidsplorers-*.log {
+    su mwagstaff mwagstaff
+    daily
+    rotate 7
+    compress
+    missingok
+    notifempty
+    copytruncate
+    olddir /var/log/top-scores-kidsplorers
+    createolddir 0750 mwagstaff mwagstaff
+}
